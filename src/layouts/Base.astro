@@ -1,6 +1,6 @@
 ---
 import '../styles/global.css';
-import { ViewTransitions } from 'astro:transitions';
+import { ClientRouter } from 'astro:transitions';
 import NavBar from '../components/NavBar.astro';
 import AuthBar from '../components/AuthBar.astro';
 interface Props { title: string; current?: string; home?: boolean; }
@@ -47,7 +47,7 @@ const description =
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
-    <ViewTransitions />
+    <ClientRouter />
   </head>
   <body>
     <button type="button" class="nav-toggle" data-nav-toggle aria-label="Table of contents" transition:persist="nav-toggle">
