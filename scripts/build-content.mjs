@@ -71,6 +71,132 @@ for (let i = idxStart + 1; i < idxEnd; i++) {
 }
 if (!tocItems.length) throw new Error('Parsed 0 TOC items — selector probably broke');
 
+// ---- 2a. Site curation (fork-layer): restructure the Quick Start Guide front
+// matter into discrete pages. Upstream keeps these as inline body content under one
+// Quick Start section; the reader works better with each as its own anchored page.
+// We only edit the in-memory TOC list (+ synthesize one heading line), so the slicer
+// downstream carves the new sections out for free. All keyed to Mark's stable anchors
+// so it re-applies across his updates; protocol-source/* stays pristine. The Quick
+// Start Guide becomes a thin container (its body rebuilt by curateQuickStart) over,
+// in order:
+//   • partial guided tour                       — split out of "who is this … for?"
+//   • who is this document for?                  — unchanged (typo fix aside)
+//   • a popular/alternative introduction         — the "books by others" intro
+//   • takes on this material by other people     — moved in from top-level
+//
+// EVERY step below prints "! fork curation: …" if the anchor/text it keys on is gone,
+// so an upstream sync that moves Mark's ground is loud, not silent. See also
+// docs/fork-curation.md, which catalogs these dependencies. (cf. curateFrontMatter.)
+{
+  const qsg = tocItems.find((t) => t.target === 'quick-start-guide');
+  const childDepth = (qsg ? qsg.depth : 0) + 1;
+  const has = (target) => tocItems.some((t) => t.target === target);
+  const idxOf = (target) => tocItems.findIndex((t) => t.target === target);
+  const warn = (m) => console.warn(`! fork curation: ${m}`);
+  if (!qsg) warn('anchor "quick-start-guide" gone — the whole Quick Start restructure is skipping');
+
+  // (i) Promote the "books by others" intro (currently the Quick Start body) to its
+  // own page. It has no upstream anchor/heading, so synthesize a heading line in the
+  // in-memory source right before its "(ANOTHER NOTE: …books…)" paragraph; the slicer
+  // then carves it off and [key].astro lifts the <h1> into the section header band.
+  const BOOKS = 'popular-introduction';
+  const booksLine = lines.findIndex(
+    (l) => l.file === 'index.md' && /^\(ANOTHER NOTE: I've tried to assemble/.test(l.text)
+  );
+  if (booksLine < 0) {
+    warn('books-intro paragraph "(ANOTHER NOTE: I\'ve tried to assemble…" not found — "a popular/alternative introduction" page NOT split out');
+  } else if (idxOf('quick-start-guide') >= 0 && !has(BOOKS)) {
+    lines.splice(booksLine, 0, {
+      text: `# <span id="${BOOKS}"></span><a id="${BOOKS}" href="#${BOOKS}">a popular/alternative introduction</a>`,
+      file: 'index.md', kind: 'main',
+    });
+    tocItems.splice(idxOf('quick-start-guide') + 1, 0, {
+      depth: childDepth, tocAnchor: `${BOOKS}-h`, target: BOOKS,
+      title: 'a popular/alternative introduction',
+    });
+  }
+
+  // (ii) Promote "Partial Guided Tour" (#qq) — currently tail content of "who is this
+  // document for?" — to its own sibling page under the Quick Start Guide. Lowercase the
+  // display title (both the sidebar/crumb title and the body heading it's lifted from)
+  // to match Mark's house style for section titles.
+  if (idxOf('who-is-this-document-for') < 0) {
+    warn('anchor "who-is-this-document-for" gone — "partial guided tour" NOT split out');
+  } else if (!has('qq')) {
+    tocItems.splice(idxOf('who-is-this-document-for') + 1, 0, {
+      depth: childDepth, tocAnchor: 'qqh', target: 'qq', title: 'partial guided tour',
+    });
+    const qqLine = lines.findIndex(
+      (l) => l.file === 'index.md' && /<span id="qq"><\/span>\s*\*\*Partial Guided Tour\*\*/.test(l.text)
+    );
+    if (qqLine < 0) warn('anchor #qq / "**Partial Guided Tour**" heading gone — tour title not lowercased');
+    else lines[qqLine].text = lines[qqLine].text.replace('Partial Guided Tour', 'partial guided tour');
+  }
+
+  // (iii) "Closely related external resources" is already its own page but sits at the
+  // top level; it's kin to the books intro (others' takes on this material), so renest
+  // it as a Quick Start child, placed right after the books page, and retitle it (its
+  // body keeps Mark's descriptive bold lead). Slicing is by source line, so its body is
+  // unaffected by this reading-order move.
+  const cr = idxOf('closely-related-external-resources');
+  if (cr < 0) {
+    warn('anchor "closely-related-external-resources" gone — not renested/retitled under Quick Start');
+  } else {
+    const [item] = tocItems.splice(cr, 1);
+    item.depth = childDepth;
+    item.title = 'takes on this material by other people';
+    const after = has(BOOKS) ? idxOf(BOOKS) : idxOf('quick-start-guide');
+    tocItems.splice(after + 1, 0, item);
+  }
+
+  // Final child order under Quick Start (this is the sidebar / reading order; slicing
+  // is by source line, so reordering the TOC list here is free). Orientation pages
+  // first — the tour and "who is this for?" — then the further-reading pages.
+  const ORDER = ['qq', 'who-is-this-document-for', BOOKS, 'closely-related-external-resources'];
+  if (idxOf('quick-start-guide') >= 0) {
+    const picked = [];
+    for (const key of ORDER) { const k = idxOf(key); if (k >= 0) picked.push(tocItems.splice(k, 1)[0]); }
+    tocItems.splice(idxOf('quick-start-guide') + 1, 0, ...picked);
+  }
+
+  // (iv) "who is this document for?" copy edits (keyed to text): link the apocryphal
+  // saying inline to its dedicated section, and drop the now-redundant "Note:" footnote
+  // that pointed at the same section via #136a. (The saying string recurs elsewhere in
+  // the source; the "apocryphal saying" qualifier pins this to the Quick Start instance.)
+  const sayingLine = lines.findIndex(
+    (l) => l.file === 'index.md' && /apocryphal saying/.test(l.text) && /Better not to start/.test(l.text)
+  );
+  if (sayingLine < 0) warn('"apocryphal saying … Better not to start" line gone — inline link not added');
+  else lines[sayingLine].text = lines[sayingLine].text.replace(
+    'Better not to start',
+    '<a href="#regarding-better-not-to-start-if-you-start-better-t">Better not to start</a>'
+  );
+  const footnoteLine = lines.findIndex(
+    (l) => l.file === 'index.md' && /You can find more on/.test(l.text) && /better not start/.test(l.text)
+  );
+  if (footnoteLine < 0) {
+    warn('"(You can find more on … better not start …)" footnote gone — nothing to remove (maybe already fixed upstream)');
+  } else {
+    lines[footnoteLine].text = ''; // the "* (You can find more on …)" bullet
+    if (lines[footnoteLine - 2]?.text.trim() === 'Note:') lines[footnoteLine - 2].text = '';
+    if (lines[footnoteLine - 4]?.text.trim() === '\\*') lines[footnoteLine - 4].text = '';
+  }
+
+  // (v) Drop Mark's repeated "(NOTE: FOR TAKES ON THIS MATERIAL BY OTHER PEOPLE, SEE
+  // ALSO: closely related external resources …)" note (a 3-line block he pastes in
+  // "like three places"). That material now has its own linked page, so the inline
+  // pointer is redundant here — most visibly at the top and bottom of the tour (#qq).
+  let forTakes = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].file !== 'index.md' || !/FOR TAKES ON THIS MATERIAL BY OTHER PEOPLE/i.test(lines[i].text)) continue;
+    forTakes++;
+    lines[i].text = '';
+    if (lines[i + 1] && /SEE ALSO/i.test(lines[i + 1].text)) lines[i + 1].text = '';
+    if (lines[i + 2] && /this note is repeated/i.test(lines[i + 2].text)) lines[i + 2].text = '';
+  }
+  if (forTakes === 0) warn('"FOR TAKES ON THIS MATERIAL BY OTHER PEOPLE" note not found — nothing removed');
+}
+
 // ---- 3. Locate each target anchor's line in the concatenated source ---------
 // Build an index: for the FIRST line each id="..." appears on.
 const idLine = new Map(); // id -> line index
@@ -143,6 +269,10 @@ let sections = located
 // PR'd upstream cleanly. Fork-specific presentation changes live here, keyed to
 // Mark's stable anchors so they re-apply across his updates. (cf. stripDeadNavLinks.)
 sections = curateFrontMatter(sections, aliasMap);
+// Rebuild the Quick Start Guide landing page as a short, linked index of its children
+// (its own body content having been split off into the "a popular/alternative
+// introduction" page above). Keyed to the child anchors set up in step 2a.
+curateQuickStart(sections);
 
 // Reading order + prev/next + parent (nearest preceding shallower item)
 sections.forEach((s, i) => {
@@ -382,6 +512,63 @@ function buildAuxPractices() {
 }
 
 // ---- helpers ----------------------------------------------------------------
+// Fork-layer curation: rebuild the Quick Start Guide landing page. Its upstream body
+// (the "books by others" intro) is now its own page, so the landing page becomes a
+// short, linked index — a two-sentence blockquote summary of each child, in Mark's own
+// words where possible. Sets `hideSubToc` so [key].astro drops the auto "In this part"
+// list (these summaries already list + link every child). Keyed to the child anchors.
+function curateQuickStart(sections) {
+  const qsg = sections.find((s) => s.key === 'quick-start-guide');
+  if (!qsg) { console.warn('! quick-start curation: section not found — skipped'); return; }
+  const SITE = (process.env.PUBLIC_SITE_URL || 'https://globway.top').replace(/\/$/, '');
+  // The "partial guided tour" is a set of five lead questions (see #qq); quote them
+  // verbatim rather than paraphrasing. Kept as data so summary + page can't drift.
+  const QUESTIONS = [
+    { html: 'How can I immediately get a flavor of what <em>kind</em> of meditation this whole document is about?',
+      md: 'How can I immediately get a flavor of what *kind* of meditation this whole document is about?' },
+    { html: 'Does meditation carry risks? Yes, meditation is psychologically, physically, and financially risky, for oneself and even others.',
+      md: 'Does meditation carry risks? Yes, meditation is psychologically, physically, and financially risky, for oneself and even others.' },
+    { html: 'What\'s the theoretical, metaphysical, ideological, sectarian, opinionated, telic, soteriological basis of this kind of meditation?',
+      md: 'What\'s the theoretical, metaphysical, ideological, sectarian, opinionated, telic, soteriological basis of this kind of meditation?' },
+    { html: 'What\'s the "practical core" of the document? What do I actually do?',
+      md: 'What\'s the "practical core" of the document? What do I actually do?' },
+    { html: 'How do I use this document? Also, is the above sort of "everything"? No! This just scratches the surface!',
+      md: 'How do I use this document? Also, is the above sort of "everything"? No! This just scratches the surface!' },
+  ];
+  // {key, title, html: blockquote inner html, md: blockquote inner markdown (may be
+  // multi-line)}. Summaries lift Mark's language: the books-intro note, the de-CAPS'd
+  // "for takes…" pointer, the "who is this for?" opener, and the tour's five questions.
+  const items = [
+    { key: 'qq', title: 'partial guided tour',
+      html: '<ul>\n' + QUESTIONS.map((q) => `<li>${q.html}</li>`).join('\n') + '\n</ul>',
+      md: QUESTIONS.map((q) => `- ${q.md}`).join('\n') },
+    { key: 'who-is-this-document-for', title: 'who is this document for?',
+      md: 'This document is for people who are curious about, serious about (and anything in between) very long-term, goal-oriented meditation, as in years and a lifetime. So, this document is intended to comprehensively support both complete beginners and “maximally advanced” meditators.' },
+    { key: 'popular-introduction', title: 'a popular/alternative introduction',
+      md: 'I’ve tried to assemble a “popular introduction or alternative” to my stuff, comprised of books by other people. Some of these books I haven’t read, but they seem to get at the vibe or spirit of what I’m going for in this big document.' },
+    { key: 'closely-related-external-resources', title: 'takes on this material by other people',
+      md: 'For takes on this material by other people, see also these closely related external resources — summaries, reviews, critiques, self-reports, warnings. All of these are worth checking out.' },
+  ];
+  for (const it of items)
+    if (!sections.some((s) => s.key === it.key))
+      console.warn(`! quick-start curation: child section "${it.key}" missing — its summary links to a dead page (did step 2a fail to split it?)`);
+  qsg.html = [
+    '<h1><span id="5"></span><a id="quick-start-guide" href="@@BASE@@s/quick-start-guide">Quick Start Guide:</a></h1>',
+    '<p><a href="@@BASE@@s/full-table-of-contents">Skip to the Full Table of Contents</a></p>',
+    ...items.map((it) =>
+      `<p><a href="@@BASE@@s/${it.key}"><strong>${it.title}</strong></a></p>\n<blockquote>\n${it.html || `<p>${it.md}</p>`}\n</blockquote>`
+    ),
+  ].join('\n');
+  qsg.md = [
+    '# Quick Start Guide:',
+    ...items.map((it) => `**[${it.title}](${SITE}/s/${it.key})**\n\n` + it.md.split('\n').map((l) => `> ${l}`).join('\n')),
+  ].join('\n\n');
+  qsg.hideSubToc = true;
+  const plain = qsg.html.replace(/<[^>]+>/g, ' ');
+  qsg.wordcount = plain.split(/\s+/).filter(Boolean).length;
+  qsg.contentHash = contentHash(plain);
+}
+
 // Fork-layer curation: merge the scattered front-matter sections (working title …
 // copyright, plus funding / canonical location / linking guarantees) into ONE
 // section, insert a fork-attribution note, and reframe funding for a fork. Keyed

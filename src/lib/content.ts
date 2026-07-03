@@ -16,6 +16,7 @@ export interface Section {
   prev: string | null;
   next: string | null;
   parent: string | null;
+  hideSubToc?: boolean;
 }
 
 export const sections: Section[] = data.sections as Section[];
