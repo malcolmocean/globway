@@ -7,9 +7,9 @@
 //
 // Presentation follows a git blame TUI: consecutive blocks from the same commit
 // form one CHUNK, and only the chunk's first block is labelled — a wall of
-// repeated dates is noise, the boundaries are the information. The date carries an
-// colour drawn from an 8-slot palette by commit identity, carried by a BACKGROUND
-// BAND behind the chunk the way a blame UI tints each commit's run of lines.
+// repeated dates is noise, the boundaries are the information. Each chunk takes a
+// colour from an 8-slot palette by commit identity, carried by a BACKGROUND BAND
+// behind it the way a blame UI tints each commit's run of lines.
 //
 // CRITICAL: dates render as CSS `content: attr(...)` on ::before, never as real
 // DOM text. Annotations anchor highlights by character offset into the body's
