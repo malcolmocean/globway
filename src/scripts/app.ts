@@ -11,6 +11,7 @@ import { initNotesView } from './notes-view';
 import { initNoteArrival } from './note-arrival';
 import { initSearch } from './search';
 import { initBlame, toggleBlame } from './blame';
+import { closeMore, moreOpen, syncMore, wireMoreMenu } from './more-menu';
 import { navigate } from 'astro:transitions/client';
 
 type TocNode = { key: string; title: string; depth: number; children: TocNode[] };
@@ -407,8 +408,8 @@ function wireControls() {
     // copy the current section as markdown (links already absolute)
     const cp = target.closest<HTMLElement>('[data-action="copy-md"]');
     if (cp) { copyMd(cp); return; }
-    // upstream dates in the left gutter (d)
-    if (target.closest('[data-action="blame"]')) { toggleBlame(); return; }
+    // upstream dates in the left gutter (d) — close the menu so you can see them
+    if (target.closest('[data-action="blame"]')) { toggleBlame(); closeMore(); return; }
     // random section within the current filter view
     if (target.closest('[data-action="random-view"]')) { randomInView(); return; }
     // × clear an entry from the home "Continue reading" panel
@@ -428,16 +429,36 @@ function syncCopyButton() {
   const has = !!sectionMd().trim();
   document.querySelectorAll<HTMLElement>('[data-action="copy-md"]').forEach((b) => { b.hidden = !has; });
 }
+/** Swap an element's text for a moment, then put it back (and run `after`). */
 let copyTimer = 0;
-async function copyMd(btn: HTMLElement) {
+function flash(el: HTMLElement, msg: string, after?: () => void) {
+  if (!el.dataset.label) el.dataset.label = el.innerHTML;
+  el.textContent = msg;
+  clearTimeout(copyTimer);
+  copyTimer = window.setTimeout(() => {
+    el.innerHTML = el.dataset.label!;
+    delete el.dataset.label;
+    after?.();
+  }, 1300);
+}
+/** Speak the outcome — the visible feedback is a glyph swap on a small button. */
+function announce(msg: string) {
+  document.querySelectorAll<HTMLElement>('[data-controls-status]').forEach((el) => { el.textContent = msg; });
+}
+async function copyMd(item: HTMLElement | null) {
   const md = sectionMd();
   if (!md) return;
-  if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
-  let msg = 'copied ✓';
-  try { await navigator.clipboard.writeText(md); } catch { msg = 'copy failed'; }
-  btn.innerHTML = msg;
-  clearTimeout(copyTimer);
-  copyTimer = window.setTimeout(() => { btn.innerHTML = btn.dataset.label!; }, 1400);
+  let ok = true;
+  try { await navigator.clipboard.writeText(md); } catch { ok = false; }
+  announce(ok ? 'Copied as Markdown' : 'Copy failed');
+  // From the open menu: confirm on the item, then dismiss. From the `m` key with
+  // the menu shut: tick the ⋯ button itself, which is the only thing on screen.
+  const label = item?.querySelector<HTMLElement>('.mi-label');
+  if (label && moreOpen()) flash(label, ok ? 'Copied ✓' : 'Copy failed', () => closeMore());
+  else {
+    const glyph = document.querySelector<HTMLElement>('[data-more]:not([hidden]) .more-glyph');
+    if (glyph) flash(glyph, ok ? '✓' : '✕');
+  }
 }
 
 // ---- keyboard host actions --------------------------------------------------
@@ -452,7 +473,7 @@ function toggleCurrent(field: 'read' | 'starred' | 'hidden') {
 }
 function copyMdCurrent() {
   const btn = document.querySelector<HTMLElement>('[data-action="copy-md"]:not([hidden])');
-  if (btn) copyMd(btn);
+  if (btn) copyMd(btn);   // feedback lands on the ⋯ button when the menu is shut
 }
 
 // ---- deck presenter (/aux, /p3, /p8) ---------------------------------------
@@ -808,6 +829,7 @@ let pageAbort: AbortController | null = null;
 function once() {
   buildSidebarTree();  // populate the persistent sidebar TOC from toc.json
   wireControls();   // delegated on document — persists
+  wireMoreMenu();   // ⋯ popover: open/close/focus, also delegated on document
   wireAuth();       // AuthBar lives in the persistent sidebar
   wireNav();        // toggle/backdrop/sidebar persist; keydown on document
   // Keyboard navigation: two listeners on persistent elements (document + sidebar),
@@ -841,6 +863,7 @@ function setupPage() {
   initNotesView(pageAbort.signal);
   initDeck(pageAbort.signal);
   initBlame(pageAbort.signal);
+  syncMore();          // after the two syncs above: ⋯ hides when its menu is empty
   computeStickyTops();
   // A normal navigation centres the current row; a dice draw leaves the sidebar
   // alone (see the scrollTop=0 below) so spamming the dice doesn't scroll the

@@ -1,4 +1,6 @@
 ---
+// The sticky section bar. Only the three per-section state toggles are inline —
+// everything occasional lives behind ⋯ More (see src/scripts/more-menu.ts for why).
 interface Props { sectionKey: string; }
 const { sectionKey } = Astro.props;
 ---
@@ -12,12 +14,26 @@ const { sectionKey } = Astro.props;
   <button type="button" data-action="hide" data-key={sectionKey} aria-pressed="false" class="hide-btn">
     <span aria-hidden="true">⊘</span> Hide
   </button>
-  <button type="button" data-action="blame" aria-pressed="false" hidden
-    title="Show when Mark last edited each paragraph upstream (d)">
-    <span aria-hidden="true">◷</span> Dates
-  </button>
-  <button type="button" data-action="copy-md" class="copy-md-btn" hidden
-    title="Copy this section as Markdown (links rewritten to full globway.top URLs)">
-    <span aria-hidden="true">⧉</span>.md
-  </button>
+  <div class="more-wrap" data-more>
+    <button type="button" class="more-btn" data-action="more"
+      aria-haspopup="true" aria-expanded="false" aria-controls={`more-menu-${sectionKey}`}
+      title="Dates, copy as Markdown">
+      <span class="more-glyph" aria-hidden="true">⋯</span> More
+    </button>
+    <div class="more-menu" data-more-menu id={`more-menu-${sectionKey}`} role="menu" aria-label="More actions" hidden>
+      <button type="button" role="menuitem" data-action="blame" aria-pressed="false"
+        title="Show when Mark last edited each paragraph upstream">
+        <span class="mi-glyph" aria-hidden="true">◷</span>
+        <span class="mi-label">Dates</span>
+        <kbd class="mi-hint">d</kbd>
+      </button>
+      <button type="button" role="menuitem" data-action="copy-md"
+        title="Copy this section as Markdown (links rewritten to full globway.top URLs)">
+        <span class="mi-glyph" aria-hidden="true">⧉</span>
+        <span class="mi-label">Copy as Markdown</span>
+        <kbd class="mi-hint">m</kbd>
+      </button>
+    </div>
+  </div>
+  <span class="sr-only" role="status" data-controls-status></span>
 </div>
