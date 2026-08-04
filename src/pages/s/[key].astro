@@ -1,7 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import SectionControls from '../../components/SectionControls.astro';
-import { sections, byKey, resolveBase, sectionHref, childrenOf } from '../../lib/content';
+import { sections, byKey, resolveBase, sectionHref, childrenOf, upstreamCommitHref } from '../../lib/content';
 
 export function getStaticPaths() {
   const canonical = new Set(sections.map((s) => s.key));
@@ -66,6 +66,14 @@ const next = s.next ? byKey.get(s.next) : null;
 // pure containers whose only body is "[This (super)section intentionally left
 // blank…]" — for those we drop that placeholder and let the sub-TOC stand in.
 const kids = childrenOf(s.key);
+// "last upstream edit": when Mark last touched this section's body in his repo (our
+// own history only records the vendoring). Line-granular and so a floor on staleness
+// rather than a claim about meaning — the tooltip carries the commit for context.
+const blameHref = s.blame ? upstreamCommitHref(s.blame.sha) : null;
+const blameTitle = s.blame
+  ? `${s.blame.sha} · ${s.blame.subject}\n` +
+    `${s.blame.commits} upstream commit${s.blame.commits === 1 ? '' : 's'} still visible here, oldest ${s.blame.first}`
+  : '';
 ---
 <Base title={s.title} current={s.key}>
   <article class="content" data-section-key={s.key} data-wordcount={s.wordcount}>
@@ -107,6 +115,16 @@ const kids = childrenOf(s.key);
       {prev ? <a class="prev" href={sectionHref(base, prev.key)}>← {prev.title}</a> : <span></span>}
       {next ? <a class="next" href={sectionHref(base, next.key)}>{next.title} →</a> : <span></span>}
     </nav>
-    <p class="meta">{s.wordcount} words · {s.kind}{s.aliases.length > 1 ? ` · also: ${s.aliases.filter((a) => a !== s.key).join(', ')}` : ''}</p>
+    <p class="meta">
+      {s.wordcount} words · {s.kind}{s.aliases.length > 1 ? ` · also: ${s.aliases.filter((a) => a !== s.key).join(', ')}` : ''}
+      {s.blame && (
+        <>
+          {' · last upstream edit '}
+          {blameHref
+            ? <a href={blameHref} title={blameTitle}>{s.blame.last}</a>
+            : <span title={blameTitle}>{s.blame.last}</span>}
+        </>
+      )}
+    </p>
   </article>
 </Base>

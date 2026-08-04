@@ -41,15 +41,60 @@ const FILE_ORDER = [
 
 const md = new MarkdownIt({ html: true, linkify: true, breaks: false, typographer: false });
 
+// Blame state, shared by the helpers at the bottom of this file (declared up here
+// because those helpers run during the section build, before we reach them).
+const blameUsed = new Set(); // commit indices actually referenced -> shipped sidecar
+
+// Block-level tokens worth a stamp. Skipped: list/table CONTAINERS (redundant with
+// their items) and html_block (raw passthrough, markdown-it has nowhere to put an
+// attribute — mostly Mark's bare <span id> anchors anyway).
+const STAMPABLE = new Set([
+  'heading_open', 'paragraph_open', 'blockquote_open', 'list_item_open', 'tr_open',
+]);
+
+// Lines that never reach the reader, so an edit to one shouldn't age a section:
+// the "[Go up to this section's line in the Full Table of Contents]" / "[Go to the
+// Partial Guided Tour]" / aux back-link boilerplate that stripDeadNavLinks deletes.
+const DEAD_NAV = /Go up to this section|Go to the Partial Guided Tour|auxiliary_names/;
+
+// ---- 0. Upstream blame sidecar (optional) -----------------------------------
+// protocol-source/blame.json, written by scripts/blame-upstream.mjs at sync time:
+// per-line "which of Mark's commits last touched this", captured from HIS repo,
+// since ours only records the vendoring. Absent -> everything below no-ops and the
+// site simply ships no dates. See the header of that script for the why.
+const blameData = (() => {
+  const p = path.join(SRC, 'blame.json');
+  if (!fs.existsSync(p)) { console.warn('! no protocol-source/blame.json — building without upstream dates'); return null; }
+  const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const pin = fs.readFileSync(path.join(SRC, 'UPSTREAM_COMMIT.txt'), 'utf8').trim();
+  if (d.pin !== pin) {
+    console.warn(`! blame.json is for ${d.pin} but source is pinned at ${pin} — stale; re-run scripts/blame-upstream.mjs. Building without dates.`);
+    return null;
+  }
+  return d;
+})();
+
 // ---- 1. Concatenate source, tracking provenance per line --------------------
-/** @type {{text:string, file:string, kind:string}[]} */
+/** @type {{text:string, file:string, kind:string, ln:number|null}[]} */
 const lines = [];
 for (const [file, kind] of FILE_ORDER) {
   const p = path.join(SRC, file);
   if (!fs.existsSync(p)) { console.warn(`! missing source file: ${file}`); continue; }
   const content = fs.readFileSync(p, 'utf8').split('\n');
-  for (const text of content) lines.push({ text, file, kind });
-  lines.push({ text: '', file, kind }); // blank line between files (pandoc-ish)
+  // `ln` = 0-based line number IN ITS OWN FILE, which is what indexes blame.json.
+  // Recorded at read time so the curation splices below (which shift positions in
+  // `lines`) can't desync it; synthesized lines get null and carry no date.
+  content.forEach((text, ln) => lines.push({ text, file, kind, ln }));
+  lines.push({ text: '', file, kind, ln: null }); // blank line between files (pandoc-ish)
+  if (blameData && blameData.lines[file]) {
+    const slack = content.length - blameData.lines[file].length;
+    if (slack !== 0 && slack !== 1) {
+      // Vendored file has gained/lost lines relative to what was blamed: every date
+      // past the drift would be wrong. Drop this file's blame rather than lie.
+      console.warn(`! blame: ${file} drifted from blame.json (${content.length} vs ${blameData.lines[file].length} lines) — no dates for it`);
+      delete blameData.lines[file];
+    }
+  }
 }
 
 // ---- 2. Parse the TOC list into an ordered, depth-tagged item list ----------
@@ -242,7 +287,7 @@ let sections = located
     idRe.lastIndex = 0;
     while ((m = idRe.exec(headerLine))) aliases.add(m[1]);
 
-    let html = md.render(bodyMd);
+    let html = renderBlamed(bodyMd, slice);
     const { html: rewritten, plain } = postProcess(html);
 
     const key = t.target;
@@ -256,6 +301,7 @@ let sections = located
       wordcount: plain.split(/\s+/).filter(Boolean).length,
       contentHash: contentHash(plain),
       aliases: [...aliases],
+      blame: blameFor(slice),
       html: rewritten,
       // Raw markdown source, kept for the "copy as markdown" button. Dead nav
       // links stripped (same as the html); in-text #anchor links rewritten to
@@ -347,7 +393,11 @@ const decks = {
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(
   path.join(OUT, 'sections.json'),
-  JSON.stringify({ generatedAt: null, count: sections.length, sections }, null, 0)
+  JSON.stringify(
+    { generatedAt: null, count: sections.length, upstream: blameData?.upstream || null, sections },
+    null,
+    0
+  )
 );
 fs.writeFileSync(
   path.join(OUT, 'aliases.json'),
@@ -373,9 +423,41 @@ fs.writeFileSync(
   for (const s of sections) hashes[s.key] = s.contentHash;
   fs.writeFileSync(path.join(OUT, 'hashes.json'), JSON.stringify(hashes, null, 0));
 }
+// Commit lookup for the data-blame="<index>" stamps on section blocks: a sparse
+// object keyed by the SAME index the stamps carry (sparse so indices need no
+// remapping), holding only commits actually referenced. Fetched on demand by
+// whatever wants to show provenance — like search.json, it's excluded from the
+// service worker's precache so readers who never open a blame view never pay for it.
+fs.mkdirSync(path.join(ROOT, 'public'), { recursive: true });
+if (blameData) {
+  const commits = {};
+  for (const ci of blameUsed) {
+    const [sha, ts, subject] = blameData.commits[ci];
+    commits[ci] = { sha, date: day(ts), subject };
+  }
+  // Reverse index: commit -> the sections that still show text from it. Powers
+  // "what else did this commit touch", which is as close to a diff as a static site
+  // gets without shipping ~28 MB of them (the date links out to GitHub for the real
+  // one). Built from the stamps themselves, so it can't drift from what's rendered.
+  const inSections = {};
+  for (const s of sections) {
+    const seen = new Set();
+    for (const m of s.html.matchAll(/data-blame="(\d+)"/g)) seen.add(m[1]);
+    for (const ci of seen) (inSections[ci] ||= []).push(s.key);
+  }
+  fs.writeFileSync(
+    path.join(ROOT, 'public', 'blame.json'),
+    JSON.stringify({ pin: blameData.pin, upstream: blameData.upstream, commits, inSections }, null, 0)
+  );
+  const dated = sections.filter((s) => s.blame).length;
+  console.log(
+    `Wrote blame: ${dated}/${sections.length} sections dated, ` +
+      `${Object.keys(commits).length} commits referenced.`
+  );
+}
+
 // Decks ship as static assets the presenter fetches once (cached), rather than
 // inlining ~0.5 MB into the page HTML.
-fs.mkdirSync(path.join(ROOT, 'public'), { recursive: true });
 for (const [name, deck] of Object.entries(decks)) {
   fs.writeFileSync(
     path.join(ROOT, 'public', `${name}.json`),
@@ -511,6 +593,86 @@ function buildAuxPractices() {
   return { auxPractices: practices, auxSlugToKey };
 }
 
+// ---- upstream blame ---------------------------------------------------------
+// Two granularities, both derived from the per-line sidecar loaded in step 0:
+//   • per SECTION  — one "last upstream edit" date, shown in the page footer.
+//   • per BLOCK    — a data-blame="<commit index>" stamp on each paragraph / list
+//     item / heading, resolved on demand against public/blame.json. Nothing reads
+//     these yet; they're the join key a future blame view would need, and they cost
+//     ~240 bytes on a median page. Deliberately ATTRIBUTES, never text: the
+//     annotations layer anchors highlights by character offset into the body's
+//     plaintext (see annotations.ts buildPlainMap), so injecting so much as a date
+//     string into the flow would shift every offset after it and orphan real
+//     highlights site-wide. Attributes leave the text untouched.
+
+/** Commit index for one source line, or null (synthesized line, or no sidecar). */
+function lineCommit(l) {
+  if (!blameData || !l || l.ln == null) return null;
+  const arr = blameData.lines[l.file];
+  const ci = arr ? arr[l.ln] : undefined;
+  return ci == null ? null : ci;
+}
+
+/** Newest of a set of commit indices ("when was this last touched"). */
+function newest(indices) {
+  let best = null;
+  for (const ci of indices) if (best === null || blameData.commits[ci][1] > blameData.commits[best][1]) best = ci;
+  return best;
+}
+
+function day(ts) {
+  return new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
+// Render, stamping each block with the newest commit among its source lines.
+// bodyMd is `slice` joined by \n, so a token's source line maps straight back to
+// slice[line] — no offset math, no matching.
+function renderBlamed(bodyMd, slice) {
+  const tokens = md.parse(bodyMd, {});
+  if (blameData) {
+    for (const t of tokens) {
+      if (!t.map || !STAMPABLE.has(t.type)) continue;
+      const cis = [];
+      for (let i = t.map[0]; i < t.map[1]; i++) {
+        const ci = lineCommit(slice[i]);
+        if (ci != null) cis.push(ci);
+      }
+      const ci = cis.length ? newest(cis) : null;
+      if (ci == null) continue;
+      t.attrSet('data-blame', String(ci));
+      blameUsed.add(ci);
+    }
+  }
+  return md.renderer.render(tokens, md.options, {});
+}
+
+// One date for a whole section: the newest commit across its body.
+//
+// EXCLUDES the section's own header line (slice[0]). Mark slugified every header in
+// the document in one mechanical pass in June 2022 (adding the id="..." that gives us
+// our URLs), so that line reads 2022-06-07 in ~200 sections whose prose hasn't been
+// touched since 2021. Dating a section by its heading would report that pass as the
+// document's last edit almost everywhere. Body lines only.
+function blameFor(slice) {
+  if (!blameData) return null;
+  const seen = new Set();
+  let oldest = null;
+  for (let i = 1; i < slice.length; i++) { // 1: skip the header line
+    const l = slice[i];
+    if (!l.text.trim() || DEAD_NAV.test(l.text)) continue;
+    const ci = lineCommit(l);
+    if (ci == null) continue;
+    seen.add(ci);
+    const t = blameData.commits[ci][1];
+    if (oldest === null || t < oldest) oldest = t;
+  }
+  if (!seen.size) return null;
+  const ci = newest(seen);
+  blameUsed.add(ci);
+  const [sha, ts, subject] = blameData.commits[ci];
+  return { last: day(ts), first: day(oldest), sha, subject, commits: seen.size };
+}
+
 // ---- helpers ----------------------------------------------------------------
 // Fork-layer curation: rebuild the Quick Start Guide landing page. Its upstream body
 // (the "books by others" intro) is now its own page, so the landing page becomes a
@@ -564,6 +726,8 @@ function curateQuickStart(sections) {
     ...items.map((it) => `**[${it.title}](${SITE}/s/${it.key})**\n\n` + it.md.split('\n').map((l) => `> ${l}`).join('\n')),
   ].join('\n\n');
   qsg.hideSubToc = true;
+  // Body is entirely fork-authored now, so there's no upstream line to date it by.
+  qsg.blame = null;
   const plain = qsg.html.replace(/<[^>]+>/g, ' ');
   qsg.wordcount = plain.split(/\s+/).filter(Boolean).length;
   qsg.contentHash = contentHash(plain);
@@ -612,14 +776,22 @@ function curateFrontMatter(sections, aliasMap) {
   if (!into) { console.warn(`! front-matter curation: '${INTO}' not found — skipped`); return sections; }
 
   const parts = [];
+  const merged = []; // contributing sections' blame, to re-date the merged page
   for (const tok of ORDER) {
     if (tok === '@fork') { parts.push(FORK_NOTE); continue; }
     if (tok === '@funding') { parts.push(FUNDING); continue; }
     const s = byKey.get(tok);
     if (!s) { console.warn(`! front-matter curation: section '${tok}' not found`); continue; }
     parts.push(s.html);
+    if (s.blame) merged.push(s.blame);
   }
   into.html = parts.join('\n');
+  // This page is a merge of several upstream sections plus fork-written blocks, so
+  // its own slice's dates don't describe it. Date it by the newest contributor (the
+  // per-block stamps inside each merged part stay individually correct).
+  into.blame = merged.length
+    ? merged.reduce((a, b) => (b.last > a.last ? b : a))
+    : null;
   into.title = TITLE;
   into.md = ''; // merged from several sources + fork content; no clean md to copy
 

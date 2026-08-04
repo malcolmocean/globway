@@ -7,6 +7,7 @@ public/aux.json
 public/p3.json
 public/p8.json
 public/search.json
+public/blame.json
 # local env (Supabase keys)
 .env
 .env.local

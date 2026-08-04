@@ -24,8 +24,9 @@ const IS_MAC = /mac|iphone|ipad/i.test(
 export interface KeyboardHost {
   toggle: (field: 'read' | 'starred' | 'hidden') => void;
   copyMd: () => void;
+  blame: () => void;
 }
-let host: KeyboardHost = { toggle: () => {}, copyMd: () => {} };
+let host: KeyboardHost = { toggle: () => {}, copyMd: () => {}, blame: () => {} };
 
 // ---- keymap table -----------------------------------------------------------
 type Scope = 'body' | 'sidebar' | 'notes';
@@ -47,6 +48,7 @@ const COMMANDS: Record<string, Command> = {
   'sec.star':      { id: 'sec.star',      title: 'Toggle star',                   run: () => host.toggle('starred') },
   'sec.hide':      { id: 'sec.hide',      title: 'Toggle hidden',                 run: () => host.toggle('hidden') },
   'sec.md':        { id: 'sec.md',        title: 'Copy section as Markdown',      run: () => host.copyMd() },
+  'sec.blame':     { id: 'sec.blame',     title: 'Show upstream edit dates',      run: () => host.blame() },
   'page.note':     { id: 'page.note',     title: 'New page note',                 run: kbPageNote },
   'sidebar.focus': { id: 'sidebar.focus', title: 'Focus the sidebar',             run: focusSidebar },
   'mark.next':     { id: 'mark.next',     title: 'Next highlight / note',         run: () => kbStepMark('next') },
@@ -94,6 +96,7 @@ const TABLE: Binding[] = [
   { keys: '*',             command: 'sec.star',      scope: 'body', group: 'Section' },
   { keys: 'b',             command: 'sec.hide',      scope: 'body', group: 'Section' },
   { keys: 'm',             command: 'sec.md',        scope: 'body', group: 'Section' },
+  { keys: 'd',             command: 'sec.blame',     scope: 'body', group: 'Section' },
   { keys: 's',             command: 'sidebar.focus', scope: 'body', group: 'Navigation' },
   { keys: 'mod+k',         command: 'search.open',   scope: 'body', group: 'Search' },
   { keys: '?',             command: 'help',          scope: 'body', group: 'General' },

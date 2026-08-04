@@ -817,3 +817,138 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
 .notes-empty { color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 36rem;
   margin: 2rem auto; text-align: center; }
 .notes-empty-how { font-size: 13px; }
+
+/* ---- blame view (d): when Mark last touched each paragraph ----
+   Chunked like a git blame TUI — consecutive blocks from one commit share a
+   colour bar and only the first is dated. Dates are ::before generated content,
+   NEVER real text: annotations anchor by character offset into the body's
+   plaintext, and a TreeWalker can't see generated content, so highlights keep
+   their anchors while this is on. See src/scripts/blame.ts. */
+
+/* An 8-slot palette, assigned by commit identity (see blame.ts slotFor). NOT an
+   age ramp: what you need while scrolling is to see where one commit's run of text
+   ends and the next begins, and age answered a question nobody was asking.
+
+   Chosen by max-min dispersion in OKLab under normal, deuteranope and protanope
+   vision at once, then de-saturated as far as a separation floor allowed — these are
+   the calmest colours that still read as different. The floor is set by eye, not by
+   a guideline: ΔE 10 was more colour than the job needs and looked like a highlighter
+   accident, so it's 7, which halves the chroma (0.048 mean, was 0.085). Body text
+   stays clear of every band; links take body ink (see below) because the accent
+   doesn't. */
+:root {
+  --blame-s0: #c4bdac; --blame-s1: #dedfd7; --blame-s2: #bda978; --blame-s3: #9cb7ef;
+  --blame-s4: #bacce5; --blame-s5: #f7f4ca; --blame-s6: #ded29d; --blame-s7: #a3abbb;
+  --blame-gutter: 5.5rem;   /* room the dates need to the left of the text */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --blame-s0: #110c0d; --blame-s1: #201a03; --blame-s2: #4d3f36; --blame-s3: #222a51;
+    --blame-s4: #332c2d; --blame-s5: #4a4262; --blame-s6: #021c33; --blame-s7: #293578;
+  }
+}
+[data-blame-slot="0"] { --blame-bg: var(--blame-s0); }
+[data-blame-slot="1"] { --blame-bg: var(--blame-s1); }
+[data-blame-slot="2"] { --blame-bg: var(--blame-s2); }
+[data-blame-slot="3"] { --blame-bg: var(--blame-s3); }
+[data-blame-slot="4"] { --blame-bg: var(--blame-s4); }
+[data-blame-slot="5"] { --blame-bg: var(--blame-s5); }
+[data-blame-slot="6"] { --blame-bg: var(--blame-s6); }
+[data-blame-slot="7"] { --blame-bg: var(--blame-s7); }
+
+/* .annot-body is the positioning context the dates hang off (see below). */
+.gw-blame .annot-body { position: relative; }
+/* Chunks are BACKGROUND BANDS, the way a blame UI tints each commit's run of
+   lines. The tint is the age colour mixed into the page background, so it stays a
+   single-hue sequential ramp (recent = strongest) rather than a per-commit hue
+   soup. Adjacent chunks alternate between two mix strengths, which is what keeps
+   two neighbouring 2022 chunks from melting into one band — the same job the
+   alternating shades do in a blame TUI.
+
+   Solid mixes, never alpha: a nested list item paints over its parent's band
+   instead of compounding with it. The bleed (negative margin cancelled by equal
+   padding) widens the band past the text without moving the text. */
+.gw-blame .annot-body [data-blame-slot] {
+  background: var(--blame-bg);
+  padding-top: .28em; padding-bottom: .28em;
+}
+/* Blocks of the commit whose date you clicked (see blame.ts openPanel). */
+.gw-blame .annot-body .is-blame-focus { outline: 2px solid var(--text); outline-offset: 1px; }
+
+/* A chunk's continuation blocks close up against the one above so the run reads as
+   one band; the space they'd have had becomes padding inside the tint. */
+.gw-blame .annot-body [data-blame-slot][data-blame-cont] { margin-top: 0; padding-top: 1em; }
+/* Mark's lists are TIGHT: an item holds its own text AND its nested list in one
+   element, so that item's band would otherwise stretch behind every descendant —
+   one big rectangle enclosing all the smaller ones. Resetting nested lists to the
+   page background clips the parent's band back to its own line; the children then
+   paint their own bands on top. One band per run of text, which is what a blame UI
+   Deliberately NO horizontal bleed anywhere: a band that hugs its block's content
+   box and a reset that hugs the nested list's means the two edges coincide by
+   construction. Bleeding both by hand left a sliver of the parent's band showing
+   down the left of every nested list. */
+.gw-blame .annot-body :is(ul, ol) { background: var(--bg); }
+/* Links take body ink on a band: the palette is chosen for band-to-band separation,
+   not for sitting under the accent colour, and this document is mostly links. They
+   stay identifiable by their underline. */
+.gw-blame .annot-body [data-blame-slot] a { color: var(--text); }
+
+/* The date itself, right-aligned in the gutter so the dates read as one column no
+   matter how deeply their block is nested (a list item's own left edge is indented;
+   the date's is not). The trick: absolutely position against .annot-body for the
+   HORIZONTAL axis while leaving `top` auto, so the vertical position stays the
+   block's own static position — no measuring, no JS, and list markers keep their
+   space. */
+.gw-blame .annot-body [data-blame-date]::before {
+  content: attr(data-blame-date);
+  position: absolute; left: 0; width: calc(var(--blame-gutter) - 1.4rem);
+  text-align: right; white-space: nowrap; cursor: pointer;
+  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.5;
+  font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--text);
+  background: var(--blame-bg); padding: .28em .5rem .28em .4rem;
+}
+
+/* Wide: the gutter is real space taken from the notes rail, so the reading
+   measure doesn't change when the view opens (the rail has room to give). */
+@media (min-width: 1000px) {
+  .gw-blame .annot-body { padding-left: var(--blame-gutter); }
+  .gw-blame .annot-body { flex-basis: calc(var(--maxw) + var(--blame-gutter));
+    max-width: calc(var(--maxw) + var(--blame-gutter)); }
+  .gw-blame { --rail-w: 15rem; }
+}
+/* Narrow: no room for a gutter beside the text, so the date sits above its chunk
+   as its own little line — still generated content, still no text node. */
+@media (max-width: 999px) {
+  .gw-blame .annot-body [data-blame-date]::before {
+    position: static; display: block; width: auto; text-align: left;
+    background: none; padding: 0; margin-bottom: .1rem;
+  }
+}
+/* The toggle itself, lit like the other section controls when on. */
+.controls button[data-action=blame][aria-pressed=true] {
+  background: var(--read-tint); border-color: var(--blame-1); color: var(--blame-0);
+}
+@media (prefers-color-scheme: dark) {
+  .controls button[data-action=blame][aria-pressed=true] {
+    background: var(--card); border-color: var(--blame-2); color: var(--blame-0);
+  }
+}
+
+/* Commit panel — opened by clicking a date in the gutter. */
+.blame-panel {
+  position: fixed; left: 1rem; bottom: 1rem; z-index: 120; width: min(24rem, calc(100vw - 2rem));
+  max-height: 60vh; overflow: auto; background: var(--bg-elev); color: var(--text);
+  border: 1px solid var(--line); border-radius: 12px; padding: .6rem .8rem .8rem;
+  box-shadow: 0 6px 24px rgba(0,0,0,.18);
+  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 13px; line-height: 1.5;
+}
+.blame-panel-head { display: flex; align-items: center; gap: .5rem; }
+.blame-panel-date { font-weight: 700; font-variant-numeric: tabular-nums; }
+.blame-panel-head code { color: var(--muted); font-size: 11px; }
+.blame-panel-x { margin-left: auto; border: 0; background: none; color: var(--muted);
+  font-size: 18px; line-height: 1; cursor: pointer; padding: 0 .2rem; }
+.blame-panel-subject { margin: .35rem 0 .6rem; }
+.blame-panel-also { margin: .6rem 0 .25rem; color: var(--muted); }
+.blame-panel-list { margin: 0; padding-left: 1.1rem; }
+.blame-panel-list li { margin: .1rem 0; }
+.blame-panel-more { color: var(--muted); list-style: none; margin-left: -1.1rem; }
