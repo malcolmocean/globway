@@ -96,7 +96,7 @@ const TABLE: Binding[] = [
   { keys: '*',             command: 'sec.star',      scope: 'body', group: 'Section' },
   { keys: 'b',             command: 'sec.hide',      scope: 'body', group: 'Section' },
   { keys: 'm',             command: 'sec.md',        scope: 'body', group: 'Section' },
-  { keys: 'alt+b',         command: 'sec.blame',     scope: 'body', group: 'Section' },
+  { keys: 'd',             command: 'sec.blame',     scope: 'body', group: 'Section' },
   { keys: 's',             command: 'sidebar.focus', scope: 'body', group: 'Navigation' },
   { keys: 'mod+k',         command: 'search.open',   scope: 'body', group: 'Search' },
   { keys: '?',             command: 'help',          scope: 'body', group: 'General' },

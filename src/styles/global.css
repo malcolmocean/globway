@@ -818,7 +818,7 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
   margin: 2rem auto; text-align: center; }
 .notes-empty-how { font-size: 13px; }
 
-/* ---- blame view (Alt+B): when Mark last touched each paragraph ----
+/* ---- blame view (d): when Mark last touched each paragraph ----
    Chunked like a git blame TUI — consecutive blocks from one commit share a
    colour bar and only the first is dated. Dates are ::before generated content,
    NEVER real text: annotations anchor by character offset into the body's
@@ -848,14 +848,38 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
 
 /* .annot-body is the positioning context the dates hang off (see below). */
 .gw-blame .annot-body { position: relative; }
-/* The bar rides a negative margin cancelled by equal padding, so turning the view
-   on colours the left edge WITHOUT moving the text inside its column. It follows
-   the block's own indentation — nested items step right, which reads as structure. */
+/* Chunks are BACKGROUND BANDS, the way a blame UI tints each commit's run of
+   lines. The tint is the age colour mixed into the page background, so it stays a
+   single-hue sequential ramp (recent = strongest) rather than a per-commit hue
+   soup. Adjacent chunks alternate between two mix strengths, which is what keeps
+   two neighbouring 2022 chunks from melting into one band — the same job the
+   alternating shades do in a blame TUI.
+
+   Solid mixes, never alpha: a nested list item paints over its parent's band
+   instead of compounding with it. The bleed (negative margin cancelled by equal
+   padding) widens the band past the text without moving the text. */
 .gw-blame .annot-body [data-blame-age] {
-  border-left: 3px solid var(--blame-c);
-  margin-left: -1.5rem;
-  padding-left: calc(1.5rem - 3px);
+  --blame-bg: color-mix(in oklab, var(--blame-c) 20%, var(--bg));
+  background: var(--blame-bg);
+  padding-top: .28em; padding-bottom: .28em;
 }
+.gw-blame .annot-body [data-blame-alt="1"] {
+  --blame-bg: color-mix(in oklab, var(--blame-c) 36%, var(--bg));
+}
+/* A chunk's continuation blocks close up against the one above so the run reads as
+   one band; the space they'd have had becomes padding inside the tint. */
+.gw-blame .annot-body [data-blame-age][data-blame-cont] { margin-top: 0; padding-top: 1em; }
+/* Mark's lists are TIGHT: an item holds its own text AND its nested list in one
+   element, so that item's band would otherwise stretch behind every descendant —
+   one big rectangle enclosing all the smaller ones. Resetting nested lists to the
+   page background clips the parent's band back to its own line; the children then
+   paint their own bands on top. One band per run of text, which is what a blame UI
+   Deliberately NO horizontal bleed anywhere: a band that hugs its block's content
+   box and a reset that hugs the nested list's means the two edges coincide by
+   construction. Bleeding both by hand left a sliver of the parent's band showing
+   down the left of every nested list. */
+.gw-blame .annot-body :is(ul, ol) { background: var(--bg); }
+
 /* The date itself, right-aligned in the gutter so the dates read as one column no
    matter how deeply their block is nested (a list item's own left edge is indented;
    the date's is not). The trick: absolutely position against .annot-body for the
@@ -868,6 +892,7 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
   text-align: right; white-space: nowrap; pointer-events: none;
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.5;
   font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--muted);
+  background: var(--blame-bg); padding: .28em .5rem .28em .4rem;
 }
 /* The two freshest buckets get full ink — recent edits are the thing you're
    looking for, and the colour bar alone is easy to miss at 11px. */
@@ -885,10 +910,9 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
 /* Narrow: no room for a gutter beside the text, so the date sits above its chunk
    as its own little line — still generated content, still no text node. */
 @media (max-width: 999px) {
-  .gw-blame .annot-body [data-blame-age] { margin-left: 0; padding-left: .7rem; }
   .gw-blame .annot-body [data-blame-date]::before {
     position: static; display: block; width: auto; text-align: left;
-    margin-bottom: .15rem; color: var(--muted);
+    background: none; padding: 0; margin-bottom: .1rem;
   }
 }
 /* The toggle itself, lit like the other section controls when on. */

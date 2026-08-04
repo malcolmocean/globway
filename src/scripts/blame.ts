@@ -3,13 +3,16 @@
 // The build stamps every block with data-blame="<commit index>" (see
 // scripts/build-content.mjs); this resolves those indices against /blame.json,
 // fetched the first time the view is opened and cached for the session. Readers
-// who never press Alt+B never download it (it's excluded from the SW precache too).
+// who never press `d` never download it (it's excluded from the SW precache too).
 //
 // Presentation follows a git blame TUI: consecutive blocks from the same commit
 // form one CHUNK, and only the chunk's first block is labelled — a wall of
-// repeated dates is noise, the boundaries are the information. Each chunk carries
-// an age colour along its left edge, a single-hue ramp (recent = strong, old =
-// faded) so the eye finds fresh material without reading a single date.
+// repeated dates is noise, the boundaries are the information. The date carries an
+// age colour, a single-hue ramp (recent = strong, old = faded), so the eye finds
+// fresh material without reading a single date. The colour is carried by a
+// BACKGROUND BAND behind the chunk, the way a blame UI tints each commit's run of
+// lines, with adjacent chunks alternating shade so two same-age neighbours don't
+// melt together.
 //
 // CRITICAL: dates render as CSS `content: attr(...)` on ::before, never as real
 // DOM text. Annotations anchor highlights by character offset into the body's
@@ -60,12 +63,16 @@ async function paint() {
   if (!d || !blameOn()) return;   // toggled off again while the fetch was in flight
 
   let prev = '';
+  let alt = 0;   // flips per chunk so two same-age neighbours stay distinguishable
   for (const el of blocks) {
     const info = d.commits[el.dataset.blame!];
     if (!info) continue;
     const isChunkStart = el.dataset.blame !== prev;
+    if (isChunkStart && prev) alt ^= 1;
     prev = el.dataset.blame!;
     el.dataset.blameAge = String(ageBucket(info.date));
+    el.dataset.blameAlt = String(alt);
+    if (isChunkStart) delete el.dataset.blameCont; else el.dataset.blameCont = '';
     if (isChunkStart) {
       el.dataset.blameDate = info.date;
       // Native tooltip: the commit behind this chunk. No JS hover layer needed.
@@ -83,6 +90,8 @@ function unpaint() {
   document.querySelectorAll<HTMLElement>('[data-blame]').forEach((el) => {
     delete el.dataset.blameDate;
     delete el.dataset.blameAge;
+    delete el.dataset.blameAlt;
+    delete el.dataset.blameCont;
     if (el.dataset.blameTip) { el.removeAttribute('title'); delete el.dataset.blameTip; }
   });
 }
@@ -94,7 +103,7 @@ function syncButtons() {
   });
 }
 
-/** Alt+B / the Dates button. Persisted, so the view survives navigation. */
+/** The `d` key / the Dates button. Persisted, so the view survives navigation. */
 export function toggleBlame() {
   const on = !blameOn();
   localStorage.setItem(STORE_KEY, on ? '1' : '0');

@@ -407,7 +407,7 @@ function wireControls() {
     // copy the current section as markdown (links already absolute)
     const cp = target.closest<HTMLElement>('[data-action="copy-md"]');
     if (cp) { copyMd(cp); return; }
-    // upstream dates in the left gutter (Alt+B)
+    // upstream dates in the left gutter (d)
     if (target.closest('[data-action="blame"]')) { toggleBlame(); return; }
     // random section within the current filter view
     if (target.closest('[data-action="random-view"]')) { randomInView(); return; }
