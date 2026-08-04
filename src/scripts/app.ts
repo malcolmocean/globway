@@ -525,6 +525,12 @@ async function initDeck(signal: AbortSignal) {
     }
     controls.hidden = false;
     controls.querySelectorAll<HTMLElement>('[data-action][data-key]').forEach((b) => b.setAttribute('data-key', key));
+    // The keyboard path (r / * / b) resolves its target through currentSectionKey(),
+    // which reads [data-section-key]. Deck pages had none, so those keys silently did
+    // nothing here while the buttons beside them worked — the buttons carry their own
+    // data-key, set on the line above. Publish the current card the same way so both
+    // paths agree; it moves with every page of the deck.
+    root.dataset.sectionKey = key;
     applyEntry(key);
     countEl.textContent = `${p.order + 1} / ${items.length}`;
     setNav(prevEl, items[p.order - 1], 'prev');
