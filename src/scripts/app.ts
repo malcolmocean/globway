@@ -10,6 +10,7 @@ import { initKeyboard, setupKeyboardPage } from './keyboard';
 import { initNotesView } from './notes-view';
 import { initNoteArrival } from './note-arrival';
 import { initSearch } from './search';
+import { initBlame, toggleBlame } from './blame';
 import { navigate } from 'astro:transitions/client';
 
 type TocNode = { key: string; title: string; depth: number; children: TocNode[] };
@@ -406,6 +407,8 @@ function wireControls() {
     // copy the current section as markdown (links already absolute)
     const cp = target.closest<HTMLElement>('[data-action="copy-md"]');
     if (cp) { copyMd(cp); return; }
+    // upstream dates in the left gutter (Alt+B)
+    if (target.closest('[data-action="blame"]')) { toggleBlame(); return; }
     // random section within the current filter view
     if (target.closest('[data-action="random-view"]')) { randomInView(); return; }
     // × clear an entry from the home "Continue reading" panel
@@ -803,7 +806,7 @@ function once() {
   wireNav();        // toggle/backdrop/sidebar persist; keydown on document
   // Keyboard navigation: two listeners on persistent elements (document + sidebar),
   // wired once. Body actions (r/*/b/m) drive the section state via these hosts.
-  initKeyboard({ toggle: toggleCurrent, copyMd: copyMdCurrent });
+  initKeyboard({ toggle: toggleCurrent, copyMd: copyMdCurrent, blame: toggleBlame });
   initSearch();        // ⌘K full-text palette (lazy-loads its index on first open)
   initNoteArrival();   // pre-hide the section across a ?note view-transition (loader)
   registerSW();
@@ -831,6 +834,7 @@ function setupPage() {
   initAnnotations(pageAbort.signal);
   initNotesView(pageAbort.signal);
   initDeck(pageAbort.signal);
+  initBlame(pageAbort.signal);
   computeStickyTops();
   // A normal navigation centres the current row; a dice draw leaves the sidebar
   // alone (see the scrollTop=0 below) so spamming the dice doesn't scroll the

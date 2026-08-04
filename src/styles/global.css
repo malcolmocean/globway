@@ -817,3 +817,86 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
 .notes-empty { color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 36rem;
   margin: 2rem auto; text-align: center; }
 .notes-empty-how { font-size: 13px; }
+
+/* ---- blame view (Alt+B): when Mark last touched each paragraph ----
+   Chunked like a git blame TUI — consecutive blocks from one commit share a
+   colour bar and only the first is dated. Dates are ::before generated content,
+   NEVER real text: annotations anchor by character offset into the body's
+   plaintext, and a TreeWalker can't see generated content, so highlights keep
+   their anchors while this is on. See src/scripts/blame.ts. */
+
+/* Age ramp: one hue (the site's teal), recent = strong, old = faded. Sequential,
+   so the colour means something on its own — no rainbow, no per-commit hues.
+   Dark mode is stepped separately against the dark surface, not flipped. */
+:root {
+  --blame-0: #0f4b48; --blame-1: #2b605d; --blame-2: #43716f;
+  --blame-3: #56807d; --blame-4: #678c8a; --blame-5: #769795;
+  --blame-gutter: 5.5rem;   /* room the dates need to the left of the text */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --blame-0: #8fe0d0; --blame-1: #7cc0b3; --blame-2: #6ca59b;
+    --blame-3: #5e8d85; --blame-4: #527973; --blame-5: #496965;
+  }
+}
+[data-blame-age="0"] { --blame-c: var(--blame-0); }
+[data-blame-age="1"] { --blame-c: var(--blame-1); }
+[data-blame-age="2"] { --blame-c: var(--blame-2); }
+[data-blame-age="3"] { --blame-c: var(--blame-3); }
+[data-blame-age="4"] { --blame-c: var(--blame-4); }
+[data-blame-age="5"] { --blame-c: var(--blame-5); }
+
+/* .annot-body is the positioning context the dates hang off (see below). */
+.gw-blame .annot-body { position: relative; }
+/* The bar rides a negative margin cancelled by equal padding, so turning the view
+   on colours the left edge WITHOUT moving the text inside its column. It follows
+   the block's own indentation — nested items step right, which reads as structure. */
+.gw-blame .annot-body [data-blame-age] {
+  border-left: 3px solid var(--blame-c);
+  margin-left: -1.5rem;
+  padding-left: calc(1.5rem - 3px);
+}
+/* The date itself, right-aligned in the gutter so the dates read as one column no
+   matter how deeply their block is nested (a list item's own left edge is indented;
+   the date's is not). The trick: absolutely position against .annot-body for the
+   HORIZONTAL axis while leaving `top` auto, so the vertical position stays the
+   block's own static position — no measuring, no JS, and list markers keep their
+   space. */
+.gw-blame .annot-body [data-blame-date]::before {
+  content: attr(data-blame-date);
+  position: absolute; left: 0; width: calc(var(--blame-gutter) - 1.4rem);
+  text-align: right; white-space: nowrap; pointer-events: none;
+  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.5;
+  font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--muted);
+}
+/* The two freshest buckets get full ink — recent edits are the thing you're
+   looking for, and the colour bar alone is easy to miss at 11px. */
+.gw-blame .annot-body [data-blame-date][data-blame-age="0"]::before,
+.gw-blame .annot-body [data-blame-date][data-blame-age="1"]::before { color: var(--text); }
+
+/* Wide: the gutter is real space taken from the notes rail, so the reading
+   measure doesn't change when the view opens (the rail has room to give). */
+@media (min-width: 1000px) {
+  .gw-blame .annot-body { padding-left: var(--blame-gutter); }
+  .gw-blame .annot-body { flex-basis: calc(var(--maxw) + var(--blame-gutter));
+    max-width: calc(var(--maxw) + var(--blame-gutter)); }
+  .gw-blame { --rail-w: 15rem; }
+}
+/* Narrow: no room for a gutter beside the text, so the date sits above its chunk
+   as its own little line — still generated content, still no text node. */
+@media (max-width: 999px) {
+  .gw-blame .annot-body [data-blame-age] { margin-left: 0; padding-left: .7rem; }
+  .gw-blame .annot-body [data-blame-date]::before {
+    position: static; display: block; width: auto; text-align: left;
+    margin-bottom: .15rem; color: var(--muted);
+  }
+}
+/* The toggle itself, lit like the other section controls when on. */
+.controls button[data-action=blame][aria-pressed=true] {
+  background: var(--read-tint); border-color: var(--blame-1); color: var(--blame-0);
+}
+@media (prefers-color-scheme: dark) {
+  .controls button[data-action=blame][aria-pressed=true] {
+    background: var(--card); border-color: var(--blame-2); color: var(--blame-0);
+  }
+}
