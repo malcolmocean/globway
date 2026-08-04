@@ -435,9 +435,19 @@ if (blameData) {
     const [sha, ts, subject] = blameData.commits[ci];
     commits[ci] = { sha, date: day(ts), subject };
   }
+  // Reverse index: commit -> the sections that still show text from it. Powers
+  // "what else did this commit touch", which is as close to a diff as a static site
+  // gets without shipping ~28 MB of them (the date links out to GitHub for the real
+  // one). Built from the stamps themselves, so it can't drift from what's rendered.
+  const inSections = {};
+  for (const s of sections) {
+    const seen = new Set();
+    for (const m of s.html.matchAll(/data-blame="(\d+)"/g)) seen.add(m[1]);
+    for (const ci of seen) (inSections[ci] ||= []).push(s.key);
+  }
   fs.writeFileSync(
     path.join(ROOT, 'public', 'blame.json'),
-    JSON.stringify({ pin: blameData.pin, upstream: blameData.upstream, commits }, null, 0)
+    JSON.stringify({ pin: blameData.pin, upstream: blameData.upstream, commits, inSections }, null, 0)
   );
   const dated = sections.filter((s) => s.blame).length;
   console.log(
