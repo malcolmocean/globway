@@ -870,14 +870,21 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
    padding) widens the band past the text without moving the text. */
 .gw-blame .annot-body [data-blame-slot] {
   background: var(--blame-bg);
-  padding-top: .28em; padding-bottom: .28em;
+  /* Spacing moves INSIDE the band: paragraphs carry the UA default `margin: 1em 0`,
+     and adjacent siblings' margins collapse to the max — so zeroing margin-top on a
+     continuation (as this used to) left the previous block's margin-bottom holding
+     the gap open, and a chunk never actually became one band. Zero both, pay the
+     rhythm back as padding, and a chunk is contiguous the way a blame UI's rows are.
+     Denser too: 0.9em between blocks where margin+padding used to make 1.56em. */
+  margin-top: 0; margin-bottom: 0;
+  padding-top: .45em; padding-bottom: .45em;
 }
+/* The one gap worth keeping: a hairline seam where the commit actually changes.
+   Chunk starts are exactly the dated blocks. */
+.gw-blame .annot-body [data-blame-date] { margin-top: 4px; }
 /* Blocks of the commit whose date you clicked (see blame.ts openPanel). */
 .gw-blame .annot-body .is-blame-focus { outline: 2px solid var(--text); outline-offset: 1px; }
 
-/* A chunk's continuation blocks close up against the one above so the run reads as
-   one band; the space they'd have had becomes padding inside the tint. */
-.gw-blame .annot-body [data-blame-slot][data-blame-cont] { margin-top: 0; padding-top: 1em; }
 /* Mark's lists are TIGHT: an item holds its own text AND its nested list in one
    element, so that item's band would otherwise stretch behind every descendant —
    one big rectangle enclosing all the smaller ones. Resetting nested lists to the
@@ -905,7 +912,7 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
   text-align: right; white-space: nowrap; cursor: pointer;
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.5;
   font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--text);
-  background: var(--blame-bg); padding: .28em .5rem .28em .4rem;
+  background: var(--blame-bg); padding: .45em .5rem .45em .4rem;
 }
 
 /* Wide: the gutter is real space taken from the notes rail, so the reading
