@@ -24,6 +24,18 @@ key off header text or position. Decks (the one-card-at-a-time pages) ship as se
 
 Don't hand-edit `src/data/*.json` — they're generated. Change the source or the build script.
 
+`protocol-source/blame.json` is the odd one out: **generated but committed**, like
+`UPSTREAM_COMMIT.txt` beside it. Our own history only records the vendoring, so per-line
+dates have to come from Mark's repo — `scripts/blame-upstream.mjs` snapshots `git blame`
+at the pinned commit (sync-upstream.sh runs it; needs a full clone, not `--depth 1`).
+The build turns it into a per-section "last upstream edit" date plus `data-blame` stamps
+on each block, and a `public/blame.json` lookup. If it's missing or stale the build says
+so and ships no dates. Two rules if you touch this: blame is keyed by **line number**, so
+a fork edit that adds or removes a line in `protocol-source/` invalidates that file's
+dates (the build checks line counts and drops the file's blame rather than lie); and the
+per-block data is **attributes only, never text** — annotations anchor by character
+offset into the body plaintext, so text in the flow would orphan highlights site-wide.
+
 ## Architecture
 
 - **SPA nav**: Astro `<ViewTransitions>`. The sidebar, nav toggle, and backdrop are

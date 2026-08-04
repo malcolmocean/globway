@@ -2,6 +2,15 @@
 import data from '../data/sections.json';
 import aliases from '../data/aliases.json';
 
+/** When Mark last touched this section upstream (see scripts/blame-upstream.mjs). */
+export interface Blame {
+  last: string;      // YYYY-MM-DD of the newest commit in the section's body
+  first: string;     // …and the oldest surviving line
+  sha: string;       // the newest commit, short
+  subject: string;   // its message
+  commits: number;   // distinct upstream commits still visible in this section
+}
+
 export interface Section {
   key: string;
   title: string;
@@ -12,6 +21,7 @@ export interface Section {
   aliases: string[];
   html: string;
   md?: string;
+  blame?: Blame | null;
   order: number;
   prev: string | null;
   next: string | null;
@@ -23,6 +33,12 @@ export const sections: Section[] = data.sections as Section[];
 export const byKey = new Map(sections.map((s) => [s.key, s]));
 export const aliasToCanonical: Record<string, string> = aliases.aliasToCanonical;
 export const aliasMap: Record<string, string[]> = aliases.aliasMap;
+
+/** Link to one of Mark's commits upstream, or null if we don't know the repo. */
+export function upstreamCommitHref(sha: string): string | null {
+  const repo = (data as { upstream?: string | null }).upstream;
+  return repo ? `${repo.replace(/\.git$/, '')}/commit/${sha}` : null;
+}
 
 /** Direct children of a section, in reading order. */
 export function childrenOf(key: string): Section[] {

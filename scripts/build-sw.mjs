@@ -18,7 +18,7 @@ const DIST = new URL('../dist/', import.meta.url).pathname;
 // full-text index: large and only needed if you actually search, so it's kept
 // out of the install precache and instead lazy-fetched + runtime-cached on the
 // first ⌘K (see src/scripts/search.ts).
-const EXCLUDE = new Set(['sw.js', 'CNAME', '.nojekyll', 'search.json']);
+const EXCLUDE = new Set(['sw.js', 'CNAME', '.nojekyll', 'search.json', 'blame.json']);
 
 function walk(dir) {
   const out = [];
