@@ -9,6 +9,7 @@
     "dev": "npm run content && astro dev",
     "build": "npm run content && astro build && node scripts/build-sw.mjs",
     "preview": "astro preview",
+    "search:check": "node --experimental-strip-types scripts/search-check.mjs",
     "astro": "astro"
   },
   "dependencies": {

@@ -5,10 +5,16 @@
 // mirrors the help-overlay idiom in keyboard.ts: role="dialog", owns its own
 // keys, closes on Escape / backdrop / navigation. See
 // docs/plans/2026-06-26-full-text-search-design.md.
+//
+// Everything about *relevance* — tokenizing, ranking, phrase matching,
+// snippets, highlighting — lives in search-core.ts, which is DOM-free so it can
+// be run against the real index from node (`npm run search:check`). This file
+// is the overlay and nothing else.
 import MiniSearch from 'minisearch';
 import { navigate } from 'astro:transitions/client';
-
-interface Doc { id: string; t: string; key: string; title: string; sub: string; text: string; }
+import {
+  type Doc, type Hit, indexOptions, runSearch, snippetOf, markUp, escapeHtml,
+} from './search-core';
 
 const BASE = (() => { const b = import.meta.env.BASE_URL; return b.endsWith('/') ? b : b + '/'; })();
 
@@ -25,7 +31,9 @@ function hrefFor(d: Doc): string {
 // ---- lazy index -------------------------------------------------------------
 // Built once on first open and kept for the page's lifetime. `docsById` is the
 // single copy of each record (so MiniSearch stores no duplicate text); the
-// renderer reads title/sub/text from it by id.
+// renderer reads title/sub/text from it by id. `addAllAsync` yields to the
+// event loop between chunks so the ~2000-doc build doesn't freeze the box
+// someone is already typing into.
 let mini: MiniSearch<Doc> | null = null;
 let docsById: Map<string, Doc> | null = null;
 let loading: Promise<void> | null = null;
@@ -37,8 +45,8 @@ function ensureIndex(): Promise<void> {
     const data = await res.json();
     const docs: Doc[] = data.docs || [];
     docsById = new Map(docs.map((d) => [d.id, d]));
-    const m = new MiniSearch<Doc>({ idField: 'id', fields: ['title', 'text'] });
-    m.addAll(docs);
+    const m = new MiniSearch<Doc>(indexOptions());
+    await m.addAllAsync(docs, { chunkSize: 150 });
     mini = m;
   })().catch((e) => { loading = null; throw e; });   // allow a retry on failure
   return loading;
@@ -48,12 +56,14 @@ function ensureIndex(): Promise<void> {
 let overlay: HTMLElement | null = null;
 let inputEl: HTMLInputElement | null = null;
 let listEl: HTMLElement | null = null;
-let hits: { doc: Doc; terms: string[] }[] = [];
+let hits: Hit[] = [];
 let sel = 0;
 let debounce = 0;
 
+const MIN_QUERY = 2;
+
 export function openSearch() {
-  if (overlay) { inputEl?.focus(); return; }
+  if (overlay) { inputEl?.focus(); inputEl?.select(); return; }
   overlay = document.createElement('div');
   overlay.className = 'search-overlay';
   overlay.innerHTML =
@@ -64,7 +74,8 @@ export function openSearch() {
     + `aria-label="Search the manual" aria-controls="search-results" role="combobox" aria-expanded="true" /></div>`
     + `<ul class="search-results" id="search-results" role="listbox"></ul>`
     + `<div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>`
-    + `<span><kbd>↵</kbd> open</span><span><kbd>Esc</kbd> close</span></div>`
+    + `<span><kbd>↵</kbd> open</span><span><kbd>Esc</kbd> close</span>`
+    + `<span class="search-tip">whole phrases work; <kbd>"…"</kbd> for exact</span></div>`
     + `</div>`;
   document.body.appendChild(overlay);
   inputEl = overlay.querySelector('.search-input');
@@ -74,7 +85,7 @@ export function openSearch() {
   overlay.addEventListener('keydown', onOverlayKey);
   inputEl!.addEventListener('input', () => {
     clearTimeout(debounce);
-    debounce = window.setTimeout(runQuery, 110);
+    debounce = window.setTimeout(runQuery, 120);
   });
   listEl!.addEventListener('mousemove', (e) => {
     const li = (e.target as HTMLElement).closest<HTMLElement>('[data-i]');
@@ -113,11 +124,8 @@ function onOverlayKey(e: KeyboardEvent) {
 // ---- query + render ---------------------------------------------------------
 function runQuery() {
   const q = inputEl?.value.trim() || '';
-  if (!q || !mini || !docsById) { hits = []; render(q); return; }
-  const raw = mini.search(q, { boost: { title: 4 }, prefix: true, fuzzy: 0.2, combineWith: 'AND' });
-  hits = raw.slice(0, 40)
-    .map((r) => ({ doc: docsById!.get(r.id)!, terms: r.terms as string[] }))
-    .filter((h) => h.doc);
+  if (q.length < MIN_QUERY || !mini || !docsById) { hits = []; render(q); return; }
+  hits = runSearch(mini, docsById, q, 30);
   sel = 0;
   render(q);
 }
@@ -129,13 +137,16 @@ function render(q: string) {
     return;
   }
   if (!mini) { listEl.innerHTML = `<li class="search-empty">Loading the search index…</li>`; return; }
+  if (q.length < MIN_QUERY) { listEl.innerHTML = `<li class="search-empty">Keep typing…</li>`; return; }
   if (!hits.length) { listEl.innerHTML = `<li class="search-empty">No matches for “${escapeHtml(q)}”.</li>`; return; }
-  listEl.innerHTML = hits.map(({ doc, terms }, i) =>
-    `<li class="search-hit${i === sel ? ' is-sel' : ''}" role="option" aria-selected="${i === sel}" data-i="${i}">`
-    + `<div class="sh-title">${highlight(doc.title || doc.key, terms)}</div>`
-    + `<div class="sh-snip">${snippet(doc.text, terms)}</div>`
-    + `<div class="sh-sub">${escapeHtml(doc.sub || '')}</div>`
-    + `</li>`).join('');
+  listEl.innerHTML = hits.map((h, i) => {
+    const snip = snippetOf(h.doc.text, h.marks, h.anchor);
+    return `<li class="search-hit${i === sel ? ' is-sel' : ''}" role="option" aria-selected="${i === sel}" data-i="${i}">`
+      + `<div class="sh-title">${markUp(h.doc.title || h.doc.key, h.titleMarks)}</div>`
+      + `<div class="sh-snip">${markUp(snip.text, snip.marks)}</div>`
+      + `<div class="sh-sub">${escapeHtml(h.doc.sub || '')}</div>`
+      + `</li>`;
+  }).join('');
 }
 
 function move(d: number) {
@@ -161,45 +172,6 @@ function activate(newTab: boolean) {
   if (newTab) window.open(href, '_blank', 'noopener');
   else navigate(href);
 }
-
-// ---- snippet + highlight ----------------------------------------------------
-// A ~200-char window of the body around the first matched term, with every
-// matched term wrapped in <mark>. Everything is escaped (the corpus is
-// plaintext) so building markup by hand here is safe.
-function snippet(text: string, terms: string[]): string {
-  if (!text) return '';
-  let at = -1;
-  const lc = text.toLowerCase();
-  for (const t of terms) {
-    const i = lc.indexOf(t.toLowerCase());
-    if (i >= 0 && (at < 0 || i < at)) at = i;
-  }
-  if (at < 0) at = 0;
-  const start = Math.max(0, at - 60);
-  let s = text.slice(start, start + 200);
-  if (start > 0) s = '…' + s;
-  if (start + 200 < text.length) s += '…';
-  return highlight(s, terms);
-}
-
-function highlight(text: string, terms: string[]): string {
-  const uniq = [...new Set(terms.map((t) => t.toLowerCase()))].filter(Boolean);
-  if (!uniq.length) return escapeHtml(text);
-  const re = new RegExp('(' + uniq.map(escapeRe).join('|') + ')', 'gi');
-  let out = '', last = 0, m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    out += escapeHtml(text.slice(last, m.index)) + '<mark>' + escapeHtml(m[0]) + '</mark>';
-    last = m.index + m[0].length;
-    if (m.index === re.lastIndex) re.lastIndex++;       // guard against zero-length matches
-  }
-  return out + escapeHtml(text.slice(last));
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-}
-function escapeRe(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
 // ---- wiring -----------------------------------------------------------------
 // Wired once from app.ts. The visible entry point (the NavBar's 🔍 pill) is a

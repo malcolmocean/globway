@@ -476,11 +476,20 @@ for (const [name, deck] of Object.entries(decks)) {
 // /p3|p8?p=<key>. See src/scripts/search.ts.
 {
   const toText = (html) => (parseHtml(html || '').text || '').replace(/\s+/g, ' ').trim();
+  // A section's html opens with its own heading, and the palette already shows
+  // the title above the snippet — leaving it in makes every result start by
+  // repeating itself. Title stays a separate (boosted) field, so dropping the
+  // echo costs nothing in matching.
+  const dropTitle = (text, title) => {
+    const t = (title || '').trim();
+    if (!t || !text.toLowerCase().startsWith(t.toLowerCase())) return text;
+    return text.slice(t.length).replace(/^[\s:—–-]+/, '') || text;
+  };
   const docs = [];
   for (const s of sections) {
     const parent = s.parent ? byKeySection.get(s.parent) : null;
     docs.push({ id: `s:${s.key}`, t: 's', key: s.key, title: s.title,
-      sub: parent ? parent.title : 'Section', text: toText(s.html) });
+      sub: parent ? parent.title : 'Section', text: dropTitle(toText(s.html), s.title) });
   }
   for (const p of decks.aux.items)
     docs.push({ id: `aux:${p.key}`, t: 'aux', key: p.key, title: p.title,

@@ -716,6 +716,8 @@ li.kb-focus::before { left: calc(-1rem - 5px); }
   border-radius: 2px; padding: 0 1px; }
 .search-foot { display: flex; gap: 1.1rem; padding: .5rem .9rem; border-top: 1px solid var(--line);
   color: var(--muted); font-size: 11px; }
+.search-tip { margin-left: auto; opacity: .8; }
+@media (max-width: 860px) { .search-tip { display: none; } }
 .search-foot kbd { font-family: ui-monospace, Menlo, monospace; font-size: 10px;
   background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 2px; }
 @media (max-width: 640px) { .search-overlay { padding: 4vh .6rem .6rem; } .search-foot { display: none; } }
