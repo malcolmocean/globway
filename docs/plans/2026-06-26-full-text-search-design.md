@@ -99,11 +99,58 @@ we cut the list there (min 3) rather than padding it out with coincidences of
 common words. A one-word query has no phrase to earn that confidence and keeps
 its long tail.
 
-`search-core.ts` is deliberately DOM-free and Astro-free so relevance can be
-judged outside the browser: `npm run search:check` (or with your own queries)
-runs `scripts/search-check.mjs` against the real `public/search.json` and prints
-ranked hits with their snippets and `[marks]`. Add a query there when you change
-scoring.
+### 3c. Relevance, measured (revised 2026-08-07)
+
+Eyeballing a handful of queries hid two real defects, both raised by Malcolm:
+that the ranking "prefers sort of individual very high frequency tokens in a way
+that's useless," and that exact substrings ought to come first with near matches
+close behind. So relevance is now **measured**: `npm run search:eval` samples
+4–8-word phrases straight out of the corpus and reports where the passage they
+came from actually landed, in three cohorts — `exact` (verbatim), `near` (a word
+dropped and a typo introduced), `terms` (content words, shuffled). Both
+complaints showed up immediately: verbatim phrases were rank 1 only **83.5%** of
+the time, and the failures were all phrases made of ordinary words, losing to
+pages that merely repeated one of them.
+
+Three changes, in the order they matter:
+
+1. **Term weights come from the corpus.** `build-content.mjs` now ships document
+   frequencies for every token appearing in ≥1% of documents (1,379 terms, ~10
+   KB); anything rarer is maximally informative by default. Coverage and phrase
+   scoring are weighted by `log(N/df)`, so missing a rare word is disqualifying
+   and missing a ubiquitous one barely registers. A hardcoded English stop list
+   could never know that "meditation" is in a third of these pages.
+2. **Match quality is a band, sorted before score.** How much of the query — by
+   weight — appears *contiguously* puts a hit in one of four bands, and a
+   complete match gets a band of its own. Word order therefore beats term
+   statistics outright instead of competing with them as a multiplier that a
+   title boost could out-shout. The bands are deliberately coarse: an accidental
+   two-word overlap ("this is") stays in band 0 with everything else, so
+   keyword-style queries behave as they always did.
+3. **Exact matches are rescued, not hoped for.** Only the top 60 rows get the
+   expensive per-document pass, and a page can hold the typed sentence verbatim
+   while scoring poorly on terms (it's long, or its words are common). So the
+   next 340 rows get a single literal-phrase test and anything containing it is
+   pulled into the pass. Without this, "exact ranks first" was only true when
+   BM25 already agreed.
+
+Proximity was also re-weighted (0.6 → 3), which is what carries keyword queries
+once word order is spent. Measured over 400 sampled phrases:
+
+| cohort | rank 1 | top 3 | not in top 10 |
+| --- | --- | --- | --- |
+| exact | 83.5% → **98.3%** | 91.5% → **99.0%** | 4.0% → **0.5%** |
+| near | 71.8% → **77.5%** | 82.3% → **85.8%** | 9.5% → 10.0% |
+| terms | 67.3% → **72.5%** | 82.3% → **85.3%** | 10.8% → **9.8%** |
+
+Query cost is ~60–100ms on this machine, under the 120ms debounce.
+
+`search-core.ts` is deliberately DOM-free and Astro-free so all of this can be
+judged outside the browser: `npm run search:eval [n]` for the numbers above,
+`npm run search:check ["query" …]` for ranked hits with snippets and `[marks]`.
+**Re-run the eval after any scoring change** — every knob here was set by
+measuring, and several changes that read as obvious improvements measured worse
+(tiering on a fine-grained scale, cutting the list at the top band).
 
 ### 4. UI + keyboard — reuses the existing overlay idiom
 
@@ -121,10 +168,12 @@ row). `initSearch()` is wired once from `app.ts`'s `once()`; the 🔍 pill in
 
 ## Files touched
 
-- `scripts/build-content.mjs` — emit `public/search.json` (a section's body drops
-  the leading echo of its own title, which the palette shows above the snippet).
-- `scripts/search-check.mjs` — **new**: node harness over the real index.
-- `src/scripts/search-core.ts` — **new**: tokenizing, ranking, snippets, marks.
+- `scripts/build-content.mjs` — emit `public/search.json`: docs (a section's body
+  drops the leading echo of its own title, which the palette shows above the
+  snippet) plus `df`, the corpus term frequencies.
+- `scripts/search-check.mjs` — **new**: ranked hits for ad-hoc queries.
+- `scripts/search-eval.mjs` — **new**: measured recall over sampled phrases.
+- `src/scripts/search-core.ts` — **new**: tokenizing, weights, ranking, snippets.
 - `scripts/build-sw.mjs` — exclude `search.json` from the precache.
 - `.gitignore` — ignore `public/search.json`.
 - `src/scripts/search.ts` — **new**: lazy index, overlay, query/snippet/nav.

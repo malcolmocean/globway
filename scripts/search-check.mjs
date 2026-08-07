@@ -6,13 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import MiniSearch from 'minisearch';
-import { runSearch, snippetOf, indexOptions } from '../src/scripts/search-core.ts';
+import { runSearch, snippetOf, indexOptions, setCorpusStats } from '../src/scripts/search-core.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const file = path.join(ROOT, 'public', 'search.json');
 if (!fs.existsSync(file)) { console.error('No public/search.json — run `npm run content` first.'); process.exit(1); }
 
-const docs = JSON.parse(fs.readFileSync(file, 'utf8')).docs;
+const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+const docs = data.docs;
+setCorpusStats(data.df, data.count || docs.length);
 const docsById = new Map(docs.map((d) => [d.id, d]));
 const mini = new MiniSearch(indexOptions());
 const t0 = Date.now();

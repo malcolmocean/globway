@@ -13,6 +13,9 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
 import { parse as parseHtml } from 'node-html-parser';
+// The palette's tokenizer, imported rather than reimplemented — document
+// frequencies are only meaningful if they're counted the way queries are split.
+import { tokenize } from '../src/scripts/search-core.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -500,11 +503,25 @@ for (const [name, deck] of Object.entries(decks)) {
   for (const p of decks.p8.items)
     docs.push({ id: `p8:${p.key}`, t: 'p8', key: p.key, title: p.title,
       sub: 'Practice 8 · prompt', text: toText(p.html) });
+  // Document frequencies, so the palette can tell an informative word from a
+  // ubiquitous one *in this corpus* rather than from a hardcoded English stop
+  // list. ("meditation" is in a third of these pages; a hand-written list would
+  // never guess that.) Only tokens common enough to matter are shipped —
+  // anything rarer is maximally informative anyway, which is the client's
+  // default. A few hundred entries, ~10 KB.
+  const df = new Map();
+  for (const d of docs) {
+    for (const t of new Set([...tokenize(d.title), ...tokenize(d.text)])) df.set(t, (df.get(t) || 0) + 1);
+  }
+  const floor = Math.max(4, Math.round(docs.length * 0.01));
+  const common = {};
+  for (const [t, n] of [...df].sort((a, b) => b[1] - a[1])) { if (n >= floor) common[t] = n; }
   fs.writeFileSync(
     path.join(ROOT, 'public', 'search.json'),
-    JSON.stringify({ count: docs.length, docs }, null, 0)
+    JSON.stringify({ count: docs.length, docs, df: common }, null, 0)
   );
-  console.log(`Wrote search index: ${docs.length} docs.`);
+  console.log(`Wrote search index: ${docs.length} docs, ${Object.keys(common).length} common terms `
+    + `(df >= ${floor}); vocabulary ${df.size}.`);
 }
 
 console.log(

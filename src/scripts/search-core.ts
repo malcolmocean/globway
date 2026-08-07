@@ -4,20 +4,26 @@
 //
 // The shape of the problem: the corpus is prose, and people type prose at it
 // ("it let's me know that I'm alive"). A bag-of-words index answers that with
-// noise unless three things are true:
+// noise unless four things are true:
 //
 //   1. Tokens are real words. Apostrophes are *stripped, not split* — "I'm" is
 //      the token `im`, not `i` + `m` — because one-letter tokens with prefix
 //      matching enabled match nearly every document and drown the results.
 //   2. Prefix/fuzzy matching is earned by length, not granted to every term.
-//   3. Word order counts. MiniSearch scores a bag of words; we re-rank its
-//      candidates by how much of the typed phrase appears *contiguously*, and
-//      how close the terms sit, which is what makes a typed sentence land on
-//      the sentence it came from.
+//   3. Words are worth what they're worth *here*. Term weights come from the
+//      corpus's own document frequencies, so a query of ordinary words can't be
+//      decided by whichever ordinary word some page happens to repeat.
+//   4. Word order counts, and counts *first*. MiniSearch scores a bag of words;
+//      we re-rank its candidates into coarse bands by how much of the typed
+//      phrase (by weight) appears contiguously, and sort on the band before the
+//      score — so a verbatim hit can't be outranked by good term statistics.
 //
 // Stop words are never dropped from the corpus (this manual is full of
 // meaningful ones — "who am I being"); they're only excused from having to
 // match, and they still count for phrase and proximity scoring.
+//
+// `npm run search:eval` measures all of this against phrases sampled from the
+// corpus. Re-run it after touching anything below.
 import type MiniSearch from 'minisearch';
 import type { SearchResult } from 'minisearch';
 
@@ -25,6 +31,8 @@ export interface Doc { id: string; t: string; key: string; title: string; sub: s
 export interface Mark { start: number; end: number; }
 export interface Hit {
   doc: Doc; score: number; marks: Mark[]; titleMarks: Mark[];
+  /** match quality band — sorted on before score, so word order wins outright */
+  tier: number;
   /** longest stretch of consecutive query words found consecutively in the doc */
   run: number;
   /** where that stretch sits in the body, so the snippet can open on it */
@@ -54,6 +62,33 @@ const STOP = new Set(('a about above after again all also am an and any are as a
 const MIN_PREFIX = 3;   // shorter terms match whole words only — "m" matches everything
 const MIN_FUZZY = 5;    // edit distance on a 4-letter word is mostly coincidence
 
+// ---- term weights -----------------------------------------------------------
+// How much a word is worth, measured against this corpus rather than guessed.
+// `search.json` ships document frequencies for the common tokens (see
+// build-content.mjs); anything not listed is rare, hence maximally informative.
+// Without this, a query made of ordinary words ("then things will be a bit")
+// ranks on whichever ordinary word happens to be frequent in some page — the
+// exact complaint that started this.
+let DF: Record<string, number> = {};
+let NDOCS = 0;
+
+export function setCorpusStats(df: Record<string, number> | undefined, nDocs: number) {
+  DF = df || {};
+  NDOCS = nDocs || 0;
+  weightCache.clear();
+}
+
+const weightCache = new Map<string, number>();
+export function weight(term: string): number {
+  let w = weightCache.get(term);
+  if (w !== undefined) return w;
+  const df = DF[term];
+  w = !df || !NDOCS ? 1 : Math.min(1, Math.max(0.02, Math.log(NDOCS / df) / Math.log(NDOCS)));
+  weightCache.set(term, w);
+  return w;
+}
+const mass = (terms: string[]) => terms.reduce((s, t) => s + weight(t), 0);
+
 export interface Parsed {
   /** every token typed, in order, quoted phrases first — drives phrase scoring */
   all: string[];
@@ -71,7 +106,9 @@ export function parseQuery(raw: string): Parsed {
     return ' ';
   });
   const all = [...phrases.flat(), ...tokenize(rest)];
-  const core = dedupe(all.filter((t) => t.length > 1 && !STOP.has(t)));
+  // Excused from matching: English filler, and anything this corpus uses so
+  // heavily that requiring it says nothing.
+  const core = dedupe(all.filter((t) => t.length > 1 && !STOP.has(t) && weight(t) > 0.12));
   return { all, core: core.length ? core : dedupe(all), phrases };
 }
 
@@ -136,12 +173,16 @@ function locate(text: string, seq: string[]): Hit0[] {
 // The longest stretch of consecutive query tokens that appears consecutively in
 // the text (only separators between them). A full-sentence paste that scores
 // `run === all.length` is almost certainly the passage the user meant.
-function longestRun(text: string, hits: Hit0[]): { run: number; start: number; end: number } {
+interface Run { run: number; start: number; end: number; ti: number }
+
+function longestRun(text: string, hits: Hit0[]): Run {
   let best = hits.length ? 1 : 0;
   let bestStart = hits.length ? hits[0].start : 0;
   let bestEnd = hits.length ? hits[0].end : 0;
+  let bestTi = hits.length ? hits[0].ti : 0;
   const bestEndingAt: number[] = new Array(hits.length).fill(1);
   const startOf: number[] = hits.map((h) => h.start);
+  const tiOf: number[] = hits.map((h) => h.ti);
   for (let j = 0; j < hits.length; j++) {
     for (let i = j - 1; i >= 0; i--) {
       const gap = hits[j].start - hits[i].end;
@@ -149,11 +190,23 @@ function longestRun(text: string, hits: Hit0[]): { run: number; start: number; e
       if (gap < 0 || hits[i].ti !== hits[j].ti - 1) continue;
       if (/[\p{L}\p{N}]/u.test(text.slice(hits[i].end, hits[j].start))) continue;
       const cand = bestEndingAt[i] + 1;
-      if (cand > bestEndingAt[j]) { bestEndingAt[j] = cand; startOf[j] = startOf[i]; }
+      if (cand > bestEndingAt[j]) { bestEndingAt[j] = cand; startOf[j] = startOf[i]; tiOf[j] = tiOf[i]; }
     }
-    if (bestEndingAt[j] > best) { best = bestEndingAt[j]; bestStart = startOf[j]; bestEnd = hits[j].end; }
+    if (bestEndingAt[j] > best) {
+      best = bestEndingAt[j]; bestStart = startOf[j]; bestEnd = hits[j].end; bestTi = tiOf[j];
+    }
   }
-  return { run: best, start: bestStart, end: bestEnd };
+  return { run: best, start: bestStart, end: bestEnd, ti: bestTi };
+}
+
+/**
+ * How much of the query — by weight, not word count — a run covers. This is the
+ * ranking's spine: 1 means the whole query appears verbatim, and a run of
+ * ordinary words ("this is a") scores near zero however long it is.
+ */
+function runMass(seq: string[], run: Run, total: number): number {
+  if (!run.run || !total) return 0;
+  return Math.min(1, mass(seq.slice(run.ti, run.ti + run.run)) / total);
 }
 
 /** Tightest window covering the most distinct tokens, as a 0…1 closeness score. */
@@ -180,7 +233,9 @@ function proximity(hits: Hit0[], distinct: number): number {
 }
 
 // ---- search -----------------------------------------------------------------
-const CANDIDATES = 60;      // how many of MiniSearch's rows get the expensive pass
+const CANDIDATES = 60;      // rows that get the expensive per-document pass
+const RESCUE = 400;         // rows past that which are still checked for the literal phrase
+const MIN_RESULTS = 3;
 
 export function runSearch(
   mini: MiniSearch<Doc>, docsById: Map<string, Doc>, raw: string, limit = 30,
@@ -189,23 +244,40 @@ export function runSearch(
   if (!q.all.length) return [];
 
   const results = mini.search(q.core.join(' '), searchOptions()) as SearchResult[];
-  const n = q.core.length;
 
-  // Coverage first: a row matching every term outranks a row that just repeats
-  // one of them, whatever the raw BM25 numbers say.
+  // Coverage by weight, not by count: missing a rare word is disqualifying,
+  // missing a ubiquitous one barely matters. This is what stops a page that
+  // merely repeats one common word from crowding out the page that has all of
+  // them.
+  const total = mass(q.core);
   const scored = results.map((r) => {
-    const matched = new Set((r.queryTerms || r.terms || []).map((t: string) => t.toLowerCase()));
-    const cov = n ? Math.min(1, matched.size / n) : 1;
-    return { r, cov, pre: r.score * Math.pow(cov, 3) };
+    const matched = (r.queryTerms || r.terms || []).map((t: string) => t.toLowerCase());
+    const cov = total ? Math.min(1, mass(dedupe(matched.filter((t) => q.core.includes(t)))) / total) : 1;
+    return { r, cov, pre: r.score * cov * cov * cov };
   });
-  // With three or more terms, one-term matches are noise, not results.
-  const floor = n >= 3 ? 0.5 : 0;
+  const floor = q.core.length >= 3 ? 0.35 : 0;
   const pool = scored.filter((s) => s.cov >= floor).sort((a, b) => b.pre - a.pre);
 
   const seq = q.all.slice(0, 10);                 // phrase scoring over the typed order
+  const seqMass = mass(seq);
   const coreSet = new Set(q.core);
+
+  // The expensive pass runs on the best rows by term score — but a page can
+  // hold the typed sentence verbatim and still score poorly on terms (it's long,
+  // or the words are common). So sweep further down the list with a single
+  // literal-phrase test and pull in anything that actually contains it. Without
+  // this, "exact matches rank first" is only true when BM25 already agreed.
+  const candidates = pool.slice(0, CANDIDATES);
+  if (seq.length > 1) {
+    const re = phraseRe(seq);
+    for (const s of pool.slice(CANDIDATES, RESCUE)) {
+      const doc = docsById.get(s.r.id as string);
+      if (doc && (re.test(doc.text) || re.test(doc.title))) candidates.push(s);
+    }
+  }
+
   const hits: Hit[] = [];
-  for (const s of pool.slice(0, CANDIDATES)) {
+  for (const s of candidates) {
     const doc = docsById.get(s.r.id as string);
     if (!doc) continue;
     const found = locate(doc.text, seq);
@@ -217,30 +289,52 @@ export function runSearch(
     const title = longestRun(doc.title || '', tFound);
     const coreHits = found.filter((h) => coreSet.has(seq[h.ti]));
     const distinct = new Set(coreHits.map((h) => h.ti)).size;
+    const phrase = Math.max(runMass(seq, body, seqMass), runMass(seq, title, seqMass));
 
     let score = s.pre;
-    score *= 1 + 6 * (Math.max(body.run, title.run) - 1) / Math.max(1, seq.length - 1);
-    score *= 1 + 0.6 * proximity(coreHits, distinct);
-    if (title.run >= Math.min(seq.length, 2)) score *= 2;     // the phrase *is* the title
+    score *= 1 + 2 * phrase;
+    // Terms landing near each other is the strongest signal left once word
+    // order is spent — it's what makes a handful of keywords find the paragraph
+    // they came from rather than the page that says one of them most often.
+    score *= 1 + 3 * proximity(coreHits, distinct);
+    if (title.run > 1) score *= 2;                           // the phrase is in the title
     else if (tFound.length) score *= 1.25;
     hits.push({
-      doc, score, run: Math.max(body.run, title.run),
+      doc, score, tier: tierOf(phrase, Math.max(body.run, title.run)), run: Math.max(body.run, title.run),
       anchor: body.run > 1 ? { start: body.start, end: body.end } : null,
       marks: merge(display(found, seq, coreSet, body)),
       titleMarks: merge(display(tFound, seq, coreSet, title)),
     });
   }
-  hits.sort((a, b) => b.score - a.score);
-  // When something matched the *phrase*, the scores fall off a cliff after it,
-  // and everything past the cliff is a coincidence of common words. Cut there
-  // rather than padding the list out to `limit`. A one-word query has no phrase
-  // to earn that confidence, so it keeps its long tail.
-  const cut = hits.length && hits[0].run > 1 ? hits[0].score * 0.08 : 0;
-  const keep = Math.max(MIN_RESULTS, hits.filter((h) => h.score >= cut).length);
-  return hits.slice(0, Math.min(limit, keep));
+
+  // Tier before score, so word order beats term statistics rather than
+  // competing with them: a verbatim hit is never outranked by a page that
+  // happens to score well on one of the words.
+  hits.sort((a, b) => b.tier - a.tier || b.score - a.score);
+  // Past a verbatim match the scores fall off a cliff, and everything beyond it
+  // is a coincidence of common words — cut there rather than padding the list
+  // out to `limit`. Only a verbatim top hit earns that confidence; anything
+  // less and the tail may well hold the answer, so it stays.
+  if (hits[0]?.tier === EXACT) {
+    const cut = hits[0].score * 0.08;
+    const keep = Math.max(MIN_RESULTS, hits.filter((h) => h.tier === EXACT || h.score >= cut).length);
+    return hits.slice(0, Math.min(limit, keep));
+  }
+  return hits.slice(0, limit);
 }
 
-const MIN_RESULTS = 3;
+// Coarse bands, not a continuum. Only a *substantial* phrase match should
+// override term scoring: an accidental two-word overlap ("this is") lands in
+// band 0 with everything else and is ordered on score alone, so shuffled or
+// keyword-style queries behave exactly as they did before word order mattered.
+const EXACT = 3;
+const tierOf = (phrase: number, run: number) => (
+  phrase >= 0.999 ? EXACT : run < 3 ? 0 : phrase >= 0.75 ? 2 : phrase >= 0.5 ? 1 : 0);
+
+/** The whole token sequence as one apostrophe- and punctuation-tolerant pattern. */
+function phraseRe(seq: string[]): RegExp {
+  return new RegExp(seq.map((t) => [...t].map(escapeRe).join("['’ʼ‘`]?")).join('[^\\p{L}\\p{N}]+'), 'iu');
+}
 
 /**
  * What actually gets highlighted. Marking every stray "a"/"is" turns a result

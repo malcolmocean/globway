@@ -13,7 +13,7 @@
 import MiniSearch from 'minisearch';
 import { navigate } from 'astro:transitions/client';
 import {
-  type Doc, type Hit, indexOptions, runSearch, snippetOf, markUp, escapeHtml,
+  type Doc, type Hit, indexOptions, setCorpusStats, runSearch, snippetOf, markUp, escapeHtml,
 } from './search-core';
 
 const BASE = (() => { const b = import.meta.env.BASE_URL; return b.endsWith('/') ? b : b + '/'; })();
@@ -45,6 +45,7 @@ function ensureIndex(): Promise<void> {
     const data = await res.json();
     const docs: Doc[] = data.docs || [];
     docsById = new Map(docs.map((d) => [d.id, d]));
+    setCorpusStats(data.df, data.count || docs.length);   // term weights, before any query
     const m = new MiniSearch<Doc>(indexOptions());
     await m.addAllAsync(docs, { chunkSize: 150 });
     mini = m;

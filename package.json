@@ -5,11 +5,12 @@
   "private": true,
   "description": "An interactive reading layer for Mark Lippmann's Global Wayfinding Meditation protocol",
   "scripts": {
-    "content": "node scripts/build-content.mjs",
+    "content": "node --experimental-strip-types scripts/build-content.mjs",
     "dev": "npm run content && astro dev",
     "build": "npm run content && astro build && node scripts/build-sw.mjs",
     "preview": "astro preview",
     "search:check": "node --experimental-strip-types scripts/search-check.mjs",
+    "search:eval": "node --experimental-strip-types scripts/search-eval.mjs",
     "astro": "astro"
   },
   "dependencies": {
