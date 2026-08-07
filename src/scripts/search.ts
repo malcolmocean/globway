@@ -142,7 +142,8 @@ function render(q: string) {
   listEl.innerHTML = hits.map((h, i) => {
     const snip = snippetOf(h.doc.text, h.marks, h.anchor);
     return `<li class="search-hit${i === sel ? ' is-sel' : ''}" role="option" aria-selected="${i === sel}" data-i="${i}">`
-      + `<div class="sh-title">${markUp(h.doc.title || h.doc.key, h.titleMarks)}</div>`
+      // titleMarks are offsets into `title`, so a keyless fallback can't reuse them
+      + `<div class="sh-title">${h.doc.title ? markUp(h.doc.title, h.titleMarks) : escapeHtml(h.doc.key)}</div>`
       + `<div class="sh-snip">${markUp(snip.text, snip.marks)}</div>`
       + `<div class="sh-sub">${escapeHtml(h.doc.sub || '')}</div>`
       + `</li>`;
