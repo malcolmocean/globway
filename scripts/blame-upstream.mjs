@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const SRC = path.join(ROOT, 'protocol-source');
-const UPSTREAM = process.env.GLOBWAY_UPSTREAM || 'https://github.com/meditationstuff/protocol_1';
+const UPSTREAM = process.env.GLOBWAY_UPSTREAM || 'https://github.com/malcolmocean/protocol_1'; // the fork: the pin is its typo-fixes HEAD, which Mark's repo lacks
 
 // The markdown build-content.mjs consumes (FILE_ORDER there, minus the ordering).
 const FILES = [
