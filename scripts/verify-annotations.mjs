@@ -31,7 +31,7 @@ const ok = (label, cond, extra = '') => {
   if (!cond) process.exitCode = 1;
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 
 async function reset() {
