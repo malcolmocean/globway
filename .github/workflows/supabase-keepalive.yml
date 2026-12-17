@@ -16,8 +16,15 @@ jobs:
           URL: ${{ vars.PUBLIC_SUPABASE_URL }}
           KEY: ${{ vars.PUBLIC_SUPABASE_ANON_KEY }}
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+          # anon has no grant on section_state (sync is signed-in only), so Postgres
+          # answers 42501 "permission denied". That still proves the request reached the
+          # database, which is all a keepalive needs. A paused project fails before
+          # Postgres (gateway error or HTML), so it never returns that code.
+          body=$(curl -s -w '\n%{http_code}' --max-time 30 \
             "$URL/rest/v1/section_state?select=section_key&limit=1" \
-            -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
-          echo "HTTP $code"
-          [ "$code" = "200" ] || { echo "::error::Supabase ping failed (HTTP $code) — project may be paused; restore it in the dashboard."; exit 1; }
+            -H "apikey: $KEY")
+          code=${body##*$'\n'}
+          echo "HTTP $code: ${body%$'\n'*}"
+          if [ "$code" = "200" ] || grep -q '"code":"42501"' <<<"$body"; then exit 0; fi
+          echo "::error::Supabase ping failed (HTTP $code) — project may be paused; restore it in the dashboard."
+          exit 1
